@@ -544,6 +544,33 @@ class DashboardServer:
         async def login_page():
             return HTMLResponse(self._login_html)
 
+        @app.get("/api/kali/connection")
+        async def kali_connection_status(req: Request):
+            """Authenticated, secret-free snapshot of the optional Kali bridge."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                from jarvis.actions.kali_tools import kali_agent_connection_state
+                state = kali_agent_connection_state()
+                configured = bool(
+                    os.environ.get("JARVIS_KALI_AGENT_URL")
+                    and os.environ.get("JARVIS_KALI_AGENT_TOKEN")
+                )
+                return JSONResponse({
+                    "configured": configured,
+                    "status": state.get("status", "unknown"),
+                    "consecutive_failures": int(state.get("consecutive_failures", 0)),
+                    "seconds_since_success": state.get("seconds_since_success"),
+                    "latency_ms": None,
+                    "read_only": True,
+                }, headers={"Cache-Control": "no-store"})
+            except Exception:
+                return JSONResponse({
+                    "configured": False, "status": "unavailable",
+                    "consecutive_failures": 0, "seconds_since_success": None,
+                    "latency_ms": None, "read_only": True,
+                }, headers={"Cache-Control": "no-store"})
+
         @app.get("/api/auth/status")
         async def auth_status(req: Request):
             if not _auth(req):
