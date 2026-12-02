@@ -22,6 +22,7 @@ from jarvis.actions.kali_tools import (
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("JARVIS_KALI_AGENT_PORT", "8765"))
 TOKEN_ENV = "JARVIS_KALI_AGENT_TOKEN"
+MAX_REQUEST_TARGET_LENGTH = 128
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -71,6 +72,13 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if not hmac.compare_digest(supplied, "Bearer " + expected):
             self._send(401, {"error": "Unauthorized."})
+            return
+
+        if len(self.path) > MAX_REQUEST_TARGET_LENGTH:
+            self._send(414, {"error": "Request target is too long."})
+            return
+        if any(char in self.path for char in ("?", "#", "%", "\\\\")):
+            self._send(400, {"error": "Invalid request target."})
             return
 
         routes = {
