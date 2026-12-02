@@ -65,8 +65,7 @@ def test_service_health_checks_only_fixed_services_without_shell(monkeypatch):
     calls = []
     def fake_run(argv, **kwargs):
         calls.append((argv, kwargs))
-        return type("Result", (), {"stdout": "active
-", "stderr": "", "returncode": 0})()
+        return type("Result", (), {"stdout": "active\n", "stderr": "", "returncode": 0})()
 
     monkeypatch.setattr(kali_tools.platform, "system", lambda: "Linux")
     monkeypatch.setattr(kali_tools.shutil, "which", lambda name: "/usr/bin/systemctl" if name == "systemctl" else None)
@@ -173,5 +172,6 @@ def test_kali_tools_are_explicitly_sensitive_in_the_security_policy():
     from jarvis.core import security
 
     assert security.tier_for("kali_environment_status", {}) == security.TIER_SENSITIVE
-    assert security.tier_for("kali_host_health", {}) == security.TIER_SENSITIVE\n    assert security.tier_for("kali_service_health", {}) == security.TIER_SENSITIVE
+    assert security.tier_for("kali_host_health", {}) == security.TIER_SENSITIVE
+    assert security.tier_for("kali_service_health", {}) == security.TIER_SENSITIVE
     assert security.tier_for("kali_network_snapshot", {}) == security.TIER_SENSITIVE
