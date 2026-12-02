@@ -37,12 +37,12 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
     def process_request(self, request, client_address):
         if not self._request_slots.acquire(blocking=False):
             response = (
-                b"HTTP/1.1 503 Service Unavailable\\r\\n"
-                b"Content-Type: application/json; charset=utf-8\\r\\n"
-                b"Cache-Control: no-store\\r\\n"
-                b"Retry-After: 1\\r\\n"
-                b"Content-Length: 41\\r\\n"
-                b"Connection: close\\r\\n\\r\\n"
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json; charset=utf-8\r\n"
+                b"Cache-Control: no-store\r\n"
+                b"Retry-After: 1\r\n"
+                b"Content-Length: 41\r\n"
+                b"Connection: close\r\n\r\n"
                 b'{"error":"Agent is busy. Retry shortly."}'
             )
             try:
