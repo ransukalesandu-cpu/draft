@@ -277,6 +277,37 @@ def test_agent_server_is_loopback_only_and_has_fixed_routes():
     assert set(server._Handler.__dict__) >= {"do_GET", "_send"}
 
 
+def test_agent_rejects_mutating_http_methods_with_405():
+    from jarvis.kali_agent import server
+
+    handler = object.__new__(server._Handler)
+    sent = []
+    handler._send = lambda status, payload: sent.append((status, payload))
+
+    for method in ("do_POST", "do_PUT", "do_PATCH", "do_DELETE", "do_OPTIONS", "do_HEAD"):
+        getattr(handler, method)()
+
+    assert sent == [
+        (405, {"error": "Method not allowed. Use GET."})
+    ] * 6
+
+
+def test_agent_response_includes_basic_security_headers():
+    from jarvis.kali_agent import server
+
+    handler = object.__new__(server._Handler)
+    handler.send_response = mock.Mock()
+    handler.send_header = mock.Mock()
+    handler.end_headers = mock.Mock()
+    handler.wfile = mock.Mock()
+    handler._send(200, {"result": "ok"})
+
+    headers = {call.args[0]: call.args[1] for call in handler.send_header.call_args_list}
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Referrer-Policy"] == "no-referrer"
+    assert headers["Cache-Control"] == "no-store"
+
+
 def test_agent_rejects_missing_or_invalid_bearer_tokens(monkeypatch):
     from jarvis.kali_agent import server
 
