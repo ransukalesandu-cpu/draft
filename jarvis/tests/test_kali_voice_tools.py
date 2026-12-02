@@ -313,7 +313,7 @@ def test_remote_agent_retries_transient_server_error(monkeypatch):
     temporary_error = HTTPError("http://127.0.0.1:8765/v1/status", 503, "Busy", {}, None)
     monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
     monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
-    with mock.patch.object(kali_tools, "urlopen", side_effect=[temporary_error, response]) as open_url, \\
+    with mock.patch.object(kali_tools, "urlopen", side_effect=[temporary_error, response]) as open_url, \
          mock.patch.object(kali_tools.time, "sleep"):
         assert kali_tools._remote_agent_request("/v1/status") == "Recovered"
     assert open_url.call_count == 2
