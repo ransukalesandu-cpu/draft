@@ -165,7 +165,7 @@ def kali_service_health(parameters: dict | None = None, **_ctx) -> str:
             status = f"unavailable ({type(exc).__name__})"
         lines.append(f"{service}: {status}")
     lines.append("Execution policy: fixed-name, read-only service status checks; no services changed.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def kali_network_snapshot(parameters: dict | None = None, **_ctx) -> str:
