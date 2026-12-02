@@ -11,7 +11,7 @@ def test_kali_tools_are_registered_for_the_live_action_loader():
 
     records = [_validate(kali_tools, "kali_tools.py", tool) for tool in kali_tools.TOOLS]
     assert {record.name for record in records if record.valid} == {
-        "kali_environment_status", "kali_host_health", "kali_network_snapshot", "kali_service_health", "kali_storage_health",
+        "kali_environment_status", "kali_host_health", "kali_hardware_health", "kali_network_snapshot", "kali_service_health", "kali_storage_health",
     }
 
 
@@ -58,6 +58,43 @@ def test_host_health_routes_to_remote_agent_on_windows(monkeypatch):
     monkeypatch.setattr(kali_tools.platform, "system", lambda: "Windows")
     monkeypatch.setattr(kali_tools, "_remote_agent_request", lambda endpoint: "CPU usage: 4%")
     assert kali_tools.kali_host_health({}) == "CPU usage: 4%"
+
+def test_hardware_health_reports_available_temperature_and_battery(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    reading = type("Reading", (), {"current": 54.5, "label": "CPU"})()
+    battery = type("Battery", (), {"percent": 76.0, "power_plugged": False, "secsleft": 5400})()
+    monkeypatch.setattr(kali_tools.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(kali_tools.psutil, "sensors_temperatures", lambda fahrenheit=False: {"coretemp": [reading]})
+    monkeypatch.setattr(kali_tools.psutil, "sensors_battery", lambda: battery)
+    result = kali_tools.kali_hardware_health({})
+
+    assert "Temperature CPU: 54.5 C" in result
+    assert "Battery: 76.0% (on battery)" in result
+    assert "Estimated battery time remaining: 1h 30m" in result
+    assert "no power or thermal settings changed" in result
+
+
+def test_hardware_health_handles_missing_sensors(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setattr(kali_tools.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(kali_tools.psutil, "sensors_temperatures", lambda fahrenheit=False: {})
+    monkeypatch.setattr(kali_tools.psutil, "sensors_battery", lambda: None)
+    result = kali_tools.kali_hardware_health({})
+    assert "Temperature sensors: unavailable" in result
+    assert "Battery: unavailable" in result
+
+
+def test_hardware_health_routes_to_remote_agent_on_windows(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    monkeypatch.setattr(kali_tools.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(kali_tools, "_remote_agent_request", lambda endpoint: "Temperature CPU: 50 C")
+    assert kali_tools.kali_hardware_health({}) == "Temperature CPU: 50 C"
+
 
 def test_storage_health_reports_mounted_filesystems_with_bounded_output(monkeypatch):
     from jarvis.actions import kali_tools
@@ -205,6 +242,7 @@ def test_kali_tools_are_explicitly_sensitive_in_the_security_policy():
 
     assert security.tier_for("kali_environment_status", {}) == security.TIER_SENSITIVE
     assert security.tier_for("kali_host_health", {}) == security.TIER_SENSITIVE
+    assert security.tier_for("kali_hardware_health", {}) == security.TIER_SENSITIVE
     assert security.tier_for("kali_service_health", {}) == security.TIER_SENSITIVE
     assert security.tier_for("kali_storage_health", {}) == security.TIER_SENSITIVE
     assert security.tier_for("kali_network_snapshot", {}) == security.TIER_SENSITIVE
