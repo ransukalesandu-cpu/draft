@@ -12,6 +12,7 @@ import asyncio
 import base64
 import hashlib
 import os
+import platform
 import re
 import secrets
 import socket
@@ -586,7 +587,7 @@ class DashboardServer:
                     os.environ.get("JARVIS_KALI_AGENT_URL")
                     and os.environ.get("JARVIS_KALI_AGENT_TOKEN")
                 )
-                if os.name != "posix" and not configured:
+                if platform.system() != "Linux" and not configured:
                     unavailable = "Kali Agent is not configured."
                     return JSONResponse({
                         "configured": False, "connection": state,
@@ -595,7 +596,7 @@ class DashboardServer:
                         "read_only": True,
                     }, headers={"Cache-Control": "no-store"})
                 return JSONResponse({
-                    "configured": True if os.name == "posix" else configured,
+                    "configured": True if platform.system() == "Linux" else configured,
                     "connection": state,
                     "host": kali_host_health(),
                     "hardware": kali_hardware_health(),
