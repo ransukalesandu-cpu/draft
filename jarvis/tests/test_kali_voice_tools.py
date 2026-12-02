@@ -11,7 +11,7 @@ def test_kali_tools_are_registered_for_the_live_action_loader():
 
     records = [_validate(kali_tools, "kali_tools.py", tool) for tool in kali_tools.TOOLS]
     assert {record.name for record in records if record.valid} == {
-        "kali_environment_status", "kali_host_health", "kali_network_snapshot",
+        "kali_environment_status", "kali_host_health", "kali_network_snapshot", "kali_service_health",
     }
 
 
@@ -58,6 +58,38 @@ def test_host_health_routes_to_remote_agent_on_windows(monkeypatch):
     monkeypatch.setattr(kali_tools.platform, "system", lambda: "Windows")
     monkeypatch.setattr(kali_tools, "_remote_agent_request", lambda endpoint: "CPU usage: 4%")
     assert kali_tools.kali_host_health({}) == "CPU usage: 4%"
+
+def test_service_health_checks_only_fixed_services_without_shell(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    calls = []
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return type("Result", (), {"stdout": "active\\n", "stderr": "", "returncode": 0})()
+
+    monkeypatch.setattr(kali_tools.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(kali_tools.shutil, "which", lambda name: "/usr/bin/systemctl" if name == "systemctl" else None)
+    monkeypatch.setattr(kali_tools.subprocess, "run", fake_run)
+    result = kali_tools.kali_service_health({})
+
+    assert len(calls) == len(kali_tools._KALI_SERVICES)
+    assert [call[0][-1] for call in calls] == list(kali_tools._KALI_SERVICES)
+    assert all(call[0][1] == "is-active" for call in calls)
+    assert all(call[1]["shell"] is False for call in calls)
+    assert all(call[1]["timeout"] == kali_tools._TIMEOUT_SECONDS for call in calls)
+    assert "NetworkManager: active" in result
+    assert "no services changed" in result
+
+
+def test_service_health_routes_to_remote_agent_on_windows(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    monkeypatch.setattr(kali_tools.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(kali_tools, "_remote_agent_request", lambda endpoint: "ssh: active")
+    assert kali_tools.kali_service_health({}) == "ssh: active"
+
 
 def test_network_snapshot_uses_only_fixed_read_only_commands():
     from jarvis.actions import kali_tools
@@ -140,5 +172,5 @@ def test_kali_tools_are_explicitly_sensitive_in_the_security_policy():
     from jarvis.core import security
 
     assert security.tier_for("kali_environment_status", {}) == security.TIER_SENSITIVE
-    assert security.tier_for("kali_host_health", {}) == security.TIER_SENSITIVE
+    assert security.tier_for("kali_host_health", {}) == security.TIER_SENSITIVE\n    assert security.tier_for("kali_service_health", {}) == security.TIER_SENSITIVE
     assert security.tier_for("kali_network_snapshot", {}) == security.TIER_SENSITIVE
