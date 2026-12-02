@@ -1,0 +1,80 @@
+"""Authenticated, loopback-only HTTP bridge for read-only Kali diagnostics.
+
+Run on Kali with JARVIS_KALI_AGENT_TOKEN set to a random 32+ character secret.
+Expose it to the Windows JARVIS host only through an SSH local port forward.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from jarvis.actions.kali_tools import (
+    kali_environment_status,
+    kali_network_snapshot,
+)
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("JARVIS_KALI_AGENT_PORT", "8765"))
+TOKEN_ENV = "JARVIS_KALI_AGENT_TOKEN"
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server_version = "JarvisKaliAgent/1"
+
+    def log_message(self, _format, *_args):
+        # Never log request headers, tokens, or network inventory.
+        return
+
+    def _send(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        expected = os.environ.get(TOKEN_ENV, "")
+        supplied = self.headers.get("Authorization", "")
+        if len(expected) < 32:
+            self._send(503, {"error": "Agent token is not configured securely."})
+            return
+        if not hmac.compare_digest(supplied, "Bearer " + expected):
+            self._send(401, {"error": "Unauthorized."})
+            return
+
+        routes = {
+            "/v1/status": kali_environment_status,
+            "/v1/network-snapshot": kali_network_snapshot,
+        }
+        handler = routes.get(self.path)
+        if handler is None:
+            self._send(404, {"error": "Unknown read-only endpoint."})
+            return
+        try:
+            self._send(200, {"result": handler({})})
+        except Exception:
+            self._send(500, {"error": "Diagnostic request failed."})
+
+
+def main() -> None:
+    token = os.environ.get(TOKEN_ENV, "")
+    if len(token) < 32:
+        raise SystemExit(f"Set {TOKEN_ENV} to a random secret of at least 32 characters.")
+    server = ThreadingHTTPServer((HOST, PORT), _Handler)
+    server.daemon_threads = True
+    print(f"JARVIS Kali read-only agent listening on {HOST}:{PORT}")
+    print("Use an SSH local port forward; do not bind this service to a public interface.")
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
