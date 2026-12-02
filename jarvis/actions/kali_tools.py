@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 _MAX_OUTPUT = 12_000
 _TIMEOUT_SECONDS = 5
 _AGENT_TIMEOUT_SECONDS = 4
+_MAX_AGENT_RESPONSE_BYTES = 32_000
 _AGENT_URL_ENV = "JARVIS_KALI_AGENT_URL"
 _AGENT_TOKEN_ENV = "JARVIS_KALI_AGENT_TOKEN"
 _TOOL_BINARIES = (
@@ -74,7 +75,10 @@ def _remote_agent_request(endpoint: str) -> str:
     request = Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
     try:
         with urlopen(request, timeout=_AGENT_TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read(_MAX_OUTPUT + 1).decode("utf-8"))
+            raw = response.read(_MAX_AGENT_RESPONSE_BYTES + 1)
+            if len(raw) > _MAX_AGENT_RESPONSE_BYTES:
+                return "Kali agent response exceeded the configured size limit."
+            payload = json.loads(raw.decode("utf-8"))
     except HTTPError as exc:
         return "Kali agent rejected the request (unauthorized)." if exc.code == 401 else f"Kali agent HTTP error ({exc.code})."
     except (URLError, TimeoutError, OSError, ValueError, UnicodeError):
