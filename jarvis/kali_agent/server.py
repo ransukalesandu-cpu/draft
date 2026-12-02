@@ -8,6 +8,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import signal
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -25,6 +26,7 @@ PORT = int(os.environ.get("JARVIS_KALI_AGENT_PORT", "8765"))
 TOKEN_ENV = "JARVIS_KALI_AGENT_TOKEN"
 MAX_REQUEST_TARGET_LENGTH = 128
 MAX_CONCURRENT_REQUESTS = 4
+REQUEST_SOCKET_TIMEOUT_SECONDS = 10
 
 
 class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
@@ -33,6 +35,11 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address, RequestHandlerClass):
         self._request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
         super().__init__(server_address, RequestHandlerClass)
+
+    def get_request(self):
+        request, client_address = super().get_request()
+        request.settimeout(REQUEST_SOCKET_TIMEOUT_SECONDS)
+        return request, client_address
 
     def process_request(self, request, client_address):
         if not self._request_slots.acquire(blocking=False):
@@ -139,12 +146,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(500, {"error": "Diagnostic request failed."})
 
 
+def _handle_termination_signal(_signum, _frame) -> None:
+    """Exit serve_forever so the finally block can close the server cleanly."""
+    raise KeyboardInterrupt
+
+
 def main() -> None:
     token = os.environ.get(TOKEN_ENV, "")
     if len(token) < 32:
         raise SystemExit(f"Set {TOKEN_ENV} to a random secret of at least 32 characters.")
     server = _BoundedThreadingHTTPServer((HOST, PORT), _Handler)
-    server.daemon_threads = True
+    # Wait for active bounded requests to finish before closing sockets.
+    server.daemon_threads = False
+    server.block_on_close = True
+    signal.signal(signal.SIGTERM, _handle_termination_signal)
     print(f"JARVIS Kali read-only agent listening on {HOST}:{PORT}")
     print("Use an SSH local port forward; do not bind this service to a public interface.")
     try:
