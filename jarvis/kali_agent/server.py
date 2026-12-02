@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jarvis.actions.kali_tools import (
     kali_environment_status,
+    kali_host_health,
     kali_network_snapshot,
 )
 
@@ -48,6 +49,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         routes = {
             "/v1/status": kali_environment_status,
+            "/v1/host-health": kali_host_health,
             "/v1/network-snapshot": kali_network_snapshot,
         }
         handler = routes.get(self.path)
