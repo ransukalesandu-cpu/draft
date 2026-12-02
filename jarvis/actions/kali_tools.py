@@ -138,6 +138,44 @@ def kali_host_health(parameters: dict | None = None, **_ctx) -> str:
     ]
     return "\n".join(lines)
 
+def kali_storage_health(parameters: dict | None = None, **_ctx) -> str:
+    """Report bounded usage for mounted local filesystems without modifying storage."""
+    if platform.system() != "Linux":
+        if os.environ.get(_AGENT_URL_ENV) or os.environ.get(_AGENT_TOKEN_ENV):
+            return _remote_agent_request("/v1/storage-health")
+        return "Kali agent is not connected. Configure JARVIS_KALI_AGENT_URL and JARVIS_KALI_AGENT_TOKEN, then create an SSH local port forward to the Kali agent."
+
+    excluded_types = {"autofs", "devtmpfs", "proc", "sysfs", "tmpfs", "overlay", "squashfs"}
+    lines = []
+    seen_mounts = set()
+    try:
+        partitions = psutil.disk_partitions(all=False)
+    except (OSError, PermissionError) as exc:
+        return f"Storage inventory unavailable ({type(exc).__name__})."
+
+    for partition in partitions:
+        mountpoint = partition.mountpoint
+        if partition.fstype in excluded_types or mountpoint in seen_mounts:
+            continue
+        seen_mounts.add(mountpoint)
+        try:
+            usage = psutil.disk_usage(mountpoint)
+        except (OSError, PermissionError):
+            continue
+        label = mountpoint[:100]
+        lines.append(
+            f"{label}: {usage.percent:.1f}% used "
+            f"({usage.used // (1024**3)} GiB / {usage.total // (1024**3)} GiB)"
+        )
+        if len(lines) >= 12:
+            break
+
+    if not lines:
+        lines.append("No accessible persistent mounted filesystems were found.")
+    lines.append("Execution policy: read-only filesystem usage; no files or settings changed.")
+    return "\\n".join(lines)
+
+
 _KALI_SERVICES = ("NetworkManager", "ssh", "systemd-resolved", "wpa_supplicant")
 
 
@@ -202,6 +240,14 @@ TOOLS = [
         "description": "Read-only CPU, memory, root disk, and uptime metrics for the local Kali host or paired Kali agent over an authenticated SSH local port forward.",
         "parameters": {"type": "OBJECT", "properties": {}},
         "handler": kali_host_health,
+        "risk": "read",
+        "timeout": 10,
+    },
+    {
+        "name": "kali_storage_health",
+        "description": "Read-only usage of mounted persistent Kali filesystems, bounded to 12 entries. Never modifies files or disks; Windows uses the authenticated SSH-tunnelled Kali agent.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+        "handler": kali_storage_health,
         "risk": "read",
         "timeout": 10,
     },
