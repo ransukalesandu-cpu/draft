@@ -15,6 +15,7 @@ from jarvis.actions.kali_tools import (
     kali_host_health,
     kali_network_snapshot,
     kali_service_health,
+    kali_storage_health,
 )
 
 HOST = "127.0.0.1"
@@ -52,6 +53,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/v1/status": kali_environment_status,
             "/v1/host-health": kali_host_health,
             "/v1/service-health": kali_service_health,
+            "/v1/storage-health": kali_storage_health,
             "/v1/network-snapshot": kali_network_snapshot,
         }
         handler = routes.get(self.path)
