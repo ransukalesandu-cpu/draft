@@ -138,6 +138,52 @@ def kali_host_health(parameters: dict | None = None, **_ctx) -> str:
     ]
     return "\n".join(lines)
 
+def kali_hardware_health(parameters: dict | None = None, **_ctx) -> str:
+    """Report available thermal sensor and battery readings without changing hardware state."""
+    if platform.system() != "Linux":
+        if os.environ.get(_AGENT_URL_ENV) or os.environ.get(_AGENT_TOKEN_ENV):
+            return _remote_agent_request("/v1/hardware-health")
+        return "Kali agent is not connected. Configure JARVIS_KALI_AGENT_URL and JARVIS_KALI_AGENT_TOKEN, then create an SSH local port forward to the Kali agent."
+
+    lines = []
+    try:
+        sensors = psutil.sensors_temperatures(fahrenheit=False) or {}
+    except (AttributeError, OSError, NotImplementedError):
+        sensors = {}
+    sensor_count = 0
+    for sensor_group, readings in sensors.items():
+        for reading in readings:
+            if sensor_count >= 8:
+                break
+            current = getattr(reading, "current", None)
+            if current is None:
+                continue
+            label = (getattr(reading, "label", "") or sensor_group)[:60]
+            lines.append(f"Temperature {label}: {current:.1f} C")
+            sensor_count += 1
+        if sensor_count >= 8:
+            break
+    if not sensor_count:
+        lines.append("Temperature sensors: unavailable on this hardware or driver.")
+
+    try:
+        battery = psutil.sensors_battery()
+    except (AttributeError, OSError, NotImplementedError):
+        battery = None
+    if battery is None:
+        lines.append("Battery: unavailable (desktop, unsupported hardware, or sensor access disabled).")
+    else:
+        state = "plugged in" if battery.power_plugged else "on battery"
+        percent = battery.percent
+        lines.append(f"Battery: {percent:.1f}% ({state})")
+        if battery.secsleft >= 0 and not battery.power_plugged:
+            minutes = battery.secsleft // 60
+            lines.append(f"Estimated battery time remaining: {minutes // 60}h {minutes % 60}m")
+
+    lines.append("Execution policy: read-only hardware sensor checks; no power or thermal settings changed.")
+    return "\\n".join(lines)
+
+
 def kali_storage_health(parameters: dict | None = None, **_ctx) -> str:
     """Report bounded usage for mounted local filesystems without modifying storage."""
     if platform.system() != "Linux":
@@ -240,6 +286,14 @@ TOOLS = [
         "description": "Read-only CPU, memory, root disk, and uptime metrics for the local Kali host or paired Kali agent over an authenticated SSH local port forward.",
         "parameters": {"type": "OBJECT", "properties": {}},
         "handler": kali_host_health,
+        "risk": "read",
+        "timeout": 10,
+    },
+    {
+        "name": "kali_hardware_health",
+        "description": "Read-only available CPU temperature sensor and battery readings for Kali. No fan, power, or thermal controls; Windows uses the authenticated SSH-tunnelled Kali agent.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+        "handler": kali_hardware_health,
         "risk": "read",
         "timeout": 10,
     },
