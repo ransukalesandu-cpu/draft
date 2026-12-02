@@ -164,6 +164,18 @@
     <div class="url">__IP__:__PORT__</div>
   </header>
   <section class="kali-strip" aria-live="polite">
+    <span class="kali-title">LOCAL PC</span>
+    <span id="pc-state" class="kali-state">Checking…</span>
+    <span id="pc-meta" class="kali-meta">Read-only system health</span>
+    <button class="kali-refresh" id="pc-refresh" type="button">REFRESH</button>
+  </section>
+  <section class="kali-telemetry" aria-label="Local PC health telemetry">
+    <article class="kali-metric"><h3>CPU / PLATFORM</h3><pre id="pc-cpu">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>MEMORY / UPTIME</h3><pre id="pc-memory">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>LOCAL STORAGE</h3><pre id="pc-storage">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>POWER</h3><pre id="pc-power">Waiting for telemetry…</pre></article>
+  </section>
+  <section class="kali-strip" aria-live="polite">
     <span class="kali-title">KALI AGENT</span>
     <span id="kali-state" class="kali-state">Checking…</span>
     <span id="kali-meta" class="kali-meta">Read-only bridge</span>
@@ -202,6 +214,46 @@
       sessionStorage.removeItem('jarvis_token');
       location.replace('/login');
     }
+    async function _refreshPcHealth() {
+      const state = document.getElementById('pc-state');
+      const fields = {
+        cpu: document.getElementById('pc-cpu'),
+        memory: document.getElementById('pc-memory'),
+        storage: document.getElementById('pc-storage'),
+        power: document.getElementById('pc-power')
+      };
+      try {
+        const response = await _authFetch('/api/system/health', { cache: 'no-store' });
+        if (!response.ok) throw new Error('system health unavailable');
+        const data = await response.json();
+        if (!data.available) throw new Error('system health unavailable');
+        if (state) { state.textContent = 'ONLINE'; state.className = 'kali-state connected'; }
+        const uptime = Math.floor(Number(data.uptime_seconds || 0) / 3600);
+        if (fields.cpu) fields.cpu.textContent =
+          (data.hostname || 'Local host') + '\\n' + (data.platform || 'Platform unavailable') +
+          '\\nCPU load: ' + data.cpu_percent + '%\\nLogical CPUs: ' + (data.logical_cpu_count ?? '—');
+        if (fields.memory) fields.memory.textContent =
+          'RAM used: ' + data.memory.used_percent + '%\\nAvailable: ' + data.memory.available_gb +
+          ' / ' + data.memory.total_gb + ' GB\\nUptime: ' + uptime + ' hours';
+        if (fields.storage) fields.storage.textContent = Array.isArray(data.disks) && data.disks.length
+          ? data.disks.map(d => d.mount + '  ' + d.used_percent + '% used\\nFree: ' +
+              d.free_gb + ' / ' + d.total_gb + ' GB').join('\\n\\n')
+          : 'No local disk data available.';
+        if (fields.power) fields.power.textContent = data.battery
+          ? 'Battery: ' + data.battery.percent + '%\\n' +
+              (data.battery.plugged_in ? 'AC power connected' : 'Running on battery')
+          : 'Battery not available (desktop or sensor unavailable).';
+      } catch (_) {
+        if (state) { state.textContent = 'UNAVAILABLE'; state.className = 'kali-state unavailable'; }
+        for (const field of Object.values(fields)) {
+          if (field) field.textContent = 'Local PC telemetry unavailable.';
+        }
+      }
+    }
+    document.getElementById('pc-refresh')?.addEventListener('click', _refreshPcHealth);
+    _refreshPcHealth();
+    setInterval(_refreshPcHealth, 15000);
+
     async function _refreshKaliStatus() {
       if (!_authToken) return;
       const stateEl = document.getElementById('kali-state');
