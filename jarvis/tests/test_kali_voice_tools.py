@@ -237,6 +237,74 @@ def test_agent_server_is_loopback_only_and_has_fixed_routes():
     assert set(server._Handler.__dict__) >= {"do_GET", "_send"}
 
 
+def test_agent_rejects_missing_or_invalid_bearer_tokens(monkeypatch):
+    from jarvis.kali_agent import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "s" * 40)
+    handler = object.__new__(server._Handler)
+    handler.headers = {"Authorization": "Bearer wrong"}
+    handler.path = "/v1/status"
+    sent = []
+    handler._send = lambda status, payload: sent.append((status, payload))
+    handler.do_GET()
+    assert sent == [(401, {"error": "Unauthorized."})]
+
+
+def test_agent_refuses_to_start_endpoint_when_token_is_too_short(monkeypatch):
+    from jarvis.kali_agent import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "short")
+    handler = object.__new__(server._Handler)
+    handler.headers = {"Authorization": "Bearer short"}
+    handler.path = "/v1/status"
+    sent = []
+    handler._send = lambda status, payload: sent.append((status, payload))
+    handler.do_GET()
+    assert sent == [(503, {"error": "Agent token is not configured securely."})]
+
+
+def test_agent_unknown_path_returns_404_after_authentication(monkeypatch):
+    from jarvis.kali_agent import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "s" * 40)
+    handler = object.__new__(server._Handler)
+    handler.headers = {"Authorization": "Bearer " + "s" * 40}
+    handler.path = "/v1/execute"
+    sent = []
+    handler._send = lambda status, payload: sent.append((status, payload))
+    handler.do_GET()
+    assert sent == [(404, {"error": "Unknown read-only endpoint."})]
+
+
+def test_agent_valid_route_returns_bounded_diagnostic_result(monkeypatch):
+    from jarvis.kali_agent import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "s" * 40)
+    handler = object.__new__(server._Handler)
+    handler.headers = {"Authorization": "Bearer " + "s" * 40}
+    handler.path = "/v1/status"
+    sent = []
+    handler._send = lambda status, payload: sent.append((status, payload))
+    with mock.patch.object(server, "kali_environment_status", return_value="Kali status"):
+        handler.do_GET()
+    assert sent == [(200, {"result": "Kali status"})]
+
+
+def test_agent_diagnostic_exception_does_not_leak_exception_details(monkeypatch):
+    from jarvis.kali_agent import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "s" * 40)
+    handler = object.__new__(server._Handler)
+    handler.headers = {"Authorization": "Bearer " + "s" * 40}
+    handler.path = "/v1/status"
+    sent = []
+    handler._send = lambda status, payload: sent.append((status, payload))
+    with mock.patch.object(server, "kali_environment_status", side_effect=RuntimeError("secret detail")):
+        handler.do_GET()
+    assert sent == [(500, {"error": "Diagnostic request failed."})]
+    assert "secret detail" not in repr(sent)
+
+
 def test_kali_tools_are_explicitly_sensitive_in_the_security_policy():
     from jarvis.core import security
 
