@@ -151,6 +151,15 @@
     .kali-metric h3 { color:var(--accent); font:700 10px monospace; letter-spacing:1px; margin-bottom:6px; }
     .kali-metric pre { color:var(--text); font:10px/1.5 ui-monospace,monospace;
       white-space:pre-wrap; overflow-wrap:anywhere; max-height:92px; overflow:auto; }
+    .health-insights { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px 14px;
+      border-bottom:1px solid var(--border); background:rgba(9,16,22,.94); }
+    .health-insight { min-width:0; padding:9px 11px; border:1px solid var(--border);
+      border-radius:9px; background:var(--surface); }
+    .health-insight h3 { color:var(--accent); font:700 10px monospace; letter-spacing:1px; margin-bottom:6px; }
+    .health-insight pre { color:var(--text); font:10px/1.5 ui-monospace,monospace;
+      white-space:pre-wrap; overflow-wrap:anywhere; max-height:110px; overflow:auto; }
+    .health-alert { color:#f87171; }
+    @media(max-width:600px) { .health-insights { grid-template-columns:1fr; } }
     @media(max-width:600px) { .kali-telemetry { grid-template-columns:1fr; max-height:260px; } }
   </style>
 </head>
@@ -163,6 +172,10 @@
     <div class="spacer"></div>
     <div class="url">__IP__:__PORT__</div>
   </header>
+  <section class="health-insights" aria-label="Performance alerts and recent history">
+    <article class="health-insight"><h3>PERFORMANCE ALERTS</h3><pre id="pc-alerts" aria-live="polite">No alerts. Waiting for first sample…</pre></article>
+    <article class="health-insight"><h3>RECENT PC HISTORY · LAST 30 SAMPLES</h3><pre id="pc-history">History starts after telemetry arrives.</pre></article>
+  </section>
   <section class="kali-strip" aria-live="polite">
     <span class="kali-title">LOCAL PC</span>
     <span id="pc-state" class="kali-state">Checking…</span>
@@ -214,6 +227,43 @@
       sessionStorage.removeItem('jarvis_token');
       location.replace('/login');
     }
+    const _pcHealthHistory = [];
+    function _recordPcHealth(data) {
+      const now = new Date();
+      const sample = {
+        time: now.toLocaleTimeString(),
+        cpu: Number(data.cpu_percent),
+        memory: Number(data.memory?.used_percent),
+        disks: Array.isArray(data.disks) ? data.disks.map(d => ({
+          mount: String(d.mount || ''),
+          used: Number(d.used_percent)
+        })) : []
+      };
+      if (!Number.isFinite(sample.cpu) || !Number.isFinite(sample.memory)) return;
+      _pcHealthHistory.push(sample);
+      if (_pcHealthHistory.length > 30) _pcHealthHistory.shift();
+
+      const alerts = [];
+      if (sample.cpu >= 90) alerts.push('HIGH CPU: ' + sample.cpu + '%');
+      if (sample.memory >= 90) alerts.push('HIGH MEMORY: ' + sample.memory + '%');
+      for (const disk of sample.disks) {
+        if (Number.isFinite(disk.used) && disk.used >= 90) {
+          alerts.push('LOW DISK SPACE: ' + (disk.mount || 'Drive') + ' is ' + disk.used + '% full');
+        }
+      }
+      const alertEl = document.getElementById('pc-alerts');
+      if (alertEl) {
+        alertEl.textContent = alerts.length ? alerts.join('\\n') : 'No performance alerts.';
+        alertEl.className = alerts.length ? 'health-alert' : '';
+      }
+      const historyEl = document.getElementById('pc-history');
+      if (historyEl) {
+        historyEl.textContent = _pcHealthHistory.slice(-10).reverse().map(item =>
+          item.time + '  CPU ' + item.cpu + '%  RAM ' + item.memory + '%'
+        ).join('\\n') + '\\n\\n' + _pcHealthHistory.length + ' / 30 samples in this page session';
+      }
+    }
+
     async function _refreshPcHealth() {
       const state = document.getElementById('pc-state');
       const fields = {
@@ -227,6 +277,7 @@
         if (!response.ok) throw new Error('system health unavailable');
         const data = await response.json();
         if (!data.available) throw new Error('system health unavailable');
+        _recordPcHealth(data);
         if (state) { state.textContent = 'ONLINE'; state.className = 'kali-state connected'; }
         const uptime = Math.floor(Number(data.uptime_seconds || 0) / 3600);
         if (fields.cpu) fields.cpu.textContent =
