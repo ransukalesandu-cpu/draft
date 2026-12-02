@@ -175,13 +175,15 @@ def kali_hardware_health(parameters: dict | None = None, **_ctx) -> str:
     else:
         state = "plugged in" if battery.power_plugged else "on battery"
         percent = battery.percent
-        lines.append(f"Battery: {percent:.1f}% ({state})")
-        if battery.secsleft >= 0 and not battery.power_plugged:
-            minutes = battery.secsleft // 60
+        percent_text = f"{percent:.1f}%" if isinstance(percent, (int, float)) else "unknown"
+        lines.append(f"Battery: {percent_text} ({state})")
+        remaining = getattr(battery, "secsleft", None)
+        if isinstance(remaining, (int, float)) and remaining >= 0 and not battery.power_plugged:
+            minutes = int(remaining // 60)
             lines.append(f"Estimated battery time remaining: {minutes // 60}h {minutes % 60}m")
 
     lines.append("Execution policy: read-only hardware sensor checks; no power or thermal settings changed.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def kali_storage_health(parameters: dict | None = None, **_ctx) -> str:
