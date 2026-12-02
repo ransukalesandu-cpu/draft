@@ -9,6 +9,9 @@ import json
 import os
 import platform
 import shutil
+import time
+
+import psutil
 import subprocess
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -113,6 +116,28 @@ def kali_environment_status(parameters: dict | None = None, **_ctx) -> str:
     return "\n".join(lines)
 
 
+def kali_host_health(parameters: dict | None = None, **_ctx) -> str:
+    """Report CPU, memory, root disk, and uptime for the local or paired Kali host."""
+    if platform.system() != "Linux":
+        if os.environ.get(_AGENT_URL_ENV) or os.environ.get(_AGENT_TOKEN_ENV):
+            return _remote_agent_request("/v1/host-health")
+        return "Kali agent is not connected. Configure JARVIS_KALI_AGENT_URL and JARVIS_KALI_AGENT_TOKEN, then create an SSH local port forward to the Kali agent."
+    memory = psutil.virtual_memory()
+    disk = psutil.disk_usage("/")
+    uptime_seconds = max(0, int(time.time() - psutil.boot_time()))
+    hours, remainder = divmod(uptime_seconds, 3600)
+    days, hours = divmod(hours, 24)
+    cpu_load = psutil.cpu_percent(interval=0.1)
+    lines = [
+        f"CPU usage: {cpu_load:.1f}%",
+        f"Logical CPU cores: {psutil.cpu_count(logical=True) or 0}",
+        f"Memory usage: {memory.percent:.1f}% ({memory.used // (1024**2)} MiB / {memory.total // (1024**2)} MiB)",
+        f"Root disk usage: {disk.percent:.1f}% ({disk.used // (1024**3)} GiB / {disk.total // (1024**3)} GiB)",
+        f"System uptime: {days} days, {hours} hours, {remainder // 60} minutes",
+        "Execution policy: read-only host health metrics; no settings changed.",
+    ]
+    return "\n".join(lines)
+
 def kali_network_snapshot(parameters: dict | None = None, **_ctx) -> str:
     """Read local Linux network inventory or query the paired Kali agent."""
     if platform.system() != "Linux":
@@ -139,6 +164,14 @@ TOOLS = [
         ),
         "parameters": {"type": "OBJECT", "properties": {}},
         "handler": kali_environment_status,
+        "risk": "read",
+        "timeout": 10,
+    },
+    {
+        "name": "kali_host_health",
+        "description": "Read-only CPU, memory, root disk, and uptime metrics for the local Kali host or paired Kali agent over an authenticated SSH local port forward.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+        "handler": kali_host_health,
         "risk": "read",
         "timeout": 10,
     },
