@@ -246,6 +246,7 @@ def test_remote_agent_uses_bearer_auth_and_returns_only_result(monkeypatch):
     from jarvis.actions import kali_tools
 
     response = mock.MagicMock()
+    response.__enter__.return_value.headers.get.return_value = "application/json; charset=utf-8"
     response.__enter__.return_value.read.return_value = json.dumps({"result": "Kali GNU/Linux"}).encode()
     monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
     monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
