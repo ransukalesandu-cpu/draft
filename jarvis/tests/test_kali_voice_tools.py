@@ -347,6 +347,33 @@ def test_agent_unknown_path_returns_404_after_authentication(monkeypatch):
     assert sent == [(404, {"error": "Unknown read-only endpoint."})]
 
 
+def test_agent_rejects_noncanonical_request_targets(monkeypatch):
+    from jarvis.kali_agent import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "s" * 40)
+    for target in ("/v1/status?debug=1", "/v1/%73tatus", "/v1/status#fragment", "/v1\\\\status"):
+        handler = object.__new__(server._Handler)
+        handler.headers = {"Authorization": "Bearer " + "s" * 40}
+        handler.path = target
+        sent = []
+        handler._send = lambda status, payload: sent.append((status, payload))
+        handler.do_GET()
+        assert sent == [(400, {"error": "Invalid request target."})]
+
+
+def test_agent_rejects_oversized_request_target(monkeypatch):
+    from jarvis.kali_agent import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "s" * 40)
+    handler = object.__new__(server._Handler)
+    handler.headers = {"Authorization": "Bearer " + "s" * 40}
+    handler.path = "/" + ("a" * server.MAX_REQUEST_TARGET_LENGTH)
+    sent = []
+    handler._send = lambda status, payload: sent.append((status, payload))
+    handler.do_GET()
+    assert sent == [(414, {"error": "Request target is too long."})]
+
+
 def test_agent_valid_route_returns_bounded_diagnostic_result(monkeypatch):
     from jarvis.kali_agent import server
 
