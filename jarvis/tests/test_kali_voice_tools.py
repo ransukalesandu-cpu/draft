@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 from unittest import mock
 
 
@@ -49,6 +48,16 @@ def test_host_health_reports_resource_metrics(monkeypatch):
     assert "Root disk usage: 51.0%" in result
     assert "System uptime:" in result
     assert "no settings changed" in result
+
+
+def test_host_health_routes_to_remote_agent_on_windows(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    monkeypatch.setattr(kali_tools.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(kali_tools, "_remote_agent_request", lambda endpoint: "CPU usage: 4%")
+    assert kali_tools.kali_host_health({}) == "CPU usage: 4%"
 
 def test_network_snapshot_uses_only_fixed_read_only_commands():
     from jarvis.actions import kali_tools
