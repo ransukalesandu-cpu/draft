@@ -65,7 +65,8 @@ def test_service_health_checks_only_fixed_services_without_shell(monkeypatch):
     calls = []
     def fake_run(argv, **kwargs):
         calls.append((argv, kwargs))
-        return type("Result", (), {"stdout": "active\\n", "stderr": "", "returncode": 0})()
+        return type("Result", (), {"stdout": "active
+", "stderr": "", "returncode": 0})()
 
     monkeypatch.setattr(kali_tools.platform, "system", lambda: "Linux")
     monkeypatch.setattr(kali_tools.shutil, "which", lambda name: "/usr/bin/systemctl" if name == "systemctl" else None)
