@@ -12,7 +12,7 @@ def test_kali_tools_are_registered_for_the_live_action_loader():
 
     records = [_validate(kali_tools, "kali_tools.py", tool) for tool in kali_tools.TOOLS]
     assert {record.name for record in records if record.valid} == {
-        "kali_environment_status", "kali_network_snapshot",
+        "kali_environment_status", "kali_host_health", "kali_network_snapshot",
     }
 
 
@@ -31,6 +31,24 @@ def test_environment_status_reports_kali_and_tool_presence():
     assert "nmap" in result
     assert "read-only diagnostics" in result
 
+
+def test_host_health_reports_resource_metrics(monkeypatch):
+    from jarvis.actions import kali_tools
+    memory = type("Memory", (), {"percent": 42.5, "used": 4 * 1024**3, "total": 8 * 1024**3})()
+    disk = type("Disk", (), {"percent": 51.0, "used": 50 * 1024**3, "total": 100 * 1024**3})()
+    monkeypatch.setattr(kali_tools.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(kali_tools.psutil, "virtual_memory", lambda: memory)
+    monkeypatch.setattr(kali_tools.psutil, "disk_usage", lambda _path: disk)
+    monkeypatch.setattr(kali_tools.psutil, "boot_time", lambda: 1000)
+    monkeypatch.setattr(kali_tools.psutil, "cpu_count", lambda logical=True: 8)
+    monkeypatch.setattr(kali_tools.psutil, "cpu_percent", lambda interval=None: 12.5)
+    monkeypatch.setattr(kali_tools.time, "time", lambda: 9000)
+    result = kali_tools.kali_host_health({})
+    assert "CPU usage: 12.5%" in result
+    assert "Memory usage: 42.5%" in result
+    assert "Root disk usage: 51.0%" in result
+    assert "System uptime:" in result
+    assert "no settings changed" in result
 
 def test_network_snapshot_uses_only_fixed_read_only_commands():
     from jarvis.actions import kali_tools
@@ -113,4 +131,5 @@ def test_kali_tools_are_explicitly_sensitive_in_the_security_policy():
     from jarvis.core import security
 
     assert security.tier_for("kali_environment_status", {}) == security.TIER_SENSITIVE
+    assert security.tier_for("kali_host_health", {}) == security.TIER_SENSITIVE
     assert security.tier_for("kali_network_snapshot", {}) == security.TIER_SENSITIVE
