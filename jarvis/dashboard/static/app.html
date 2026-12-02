@@ -133,6 +133,34 @@
       pointer-events:none; white-space:nowrap;
     }
     #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+    /* ── KALI BRIDGE STATUS ── */
+    .kali-strip { flex-shrink:0; display:flex; align-items:center; gap:10px; padding:8px 16px;
+      border-bottom:1px solid var(--border); background:rgba(12,20,27,.92); font-size:11px; }
+    .kali-title { color:var(--muted); font-weight:700; letter-spacing:1px; }
+    .kali-state { color:var(--muted); font-weight:700; }
+    .kali-state.connected { color:var(--green); }
+    .kali-state.disconnected,.kali-state.unavailable { color:#f87171; }
+    .kali-meta { color:var(--muted); }
+    .kali-refresh { margin-left:auto; border:1px solid var(--border); background:var(--surface);
+      color:var(--text); border-radius:7px; padding:5px 9px; font-size:10px; cursor:pointer; }
+    .kali-telemetry { flex-shrink:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:8px; padding:10px 14px; border-bottom:1px solid var(--border);
+      background:rgba(9,16,22,.94); max-height:220px; overflow:auto; }
+    .kali-metric { min-width:0; padding:9px 11px; border:1px solid var(--border);
+      border-radius:9px; background:var(--surface); }
+    .kali-metric h3 { color:var(--accent); font:700 10px monospace; letter-spacing:1px; margin-bottom:6px; }
+    .kali-metric pre { color:var(--text); font:10px/1.5 ui-monospace,monospace;
+      white-space:pre-wrap; overflow-wrap:anywhere; max-height:92px; overflow:auto; }
+    .health-insights { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px 14px;
+      border-bottom:1px solid var(--border); background:rgba(9,16,22,.94); }
+    .health-insight { min-width:0; padding:9px 11px; border:1px solid var(--border);
+      border-radius:9px; background:var(--surface); }
+    .health-insight h3 { color:var(--accent); font:700 10px monospace; letter-spacing:1px; margin-bottom:6px; }
+    .health-insight pre { color:var(--text); font:10px/1.5 ui-monospace,monospace;
+      white-space:pre-wrap; overflow-wrap:anywhere; max-height:110px; overflow:auto; }
+    .health-alert { color:#f87171; }
+    @media(max-width:600px) { .health-insights { grid-template-columns:1fr; } }
+    @media(max-width:600px) { .kali-telemetry { grid-template-columns:1fr; max-height:260px; } }
   </style>
 </head>
 <body>
@@ -144,6 +172,34 @@
     <div class="spacer"></div>
     <div class="url">__IP__:__PORT__</div>
   </header>
+  <section class="health-insights" aria-label="Performance alerts and recent history">
+    <article class="health-insight"><h3>PERFORMANCE ALERTS</h3><pre id="pc-alerts" aria-live="polite">No alerts. Waiting for first sample…</pre></article>
+    <article class="health-insight"><h3>RECENT PC HISTORY · LAST 30 SAMPLES</h3><pre id="pc-history">History starts after telemetry arrives.</pre></article>
+  </section>
+  <section class="kali-strip" aria-live="polite">
+    <span class="kali-title">LOCAL PC</span>
+    <span id="pc-state" class="kali-state">Checking…</span>
+    <span id="pc-meta" class="kali-meta">Read-only system health</span>
+    <button class="kali-refresh" id="pc-refresh" type="button">REFRESH</button>
+  </section>
+  <section class="kali-telemetry" aria-label="Local PC health telemetry">
+    <article class="kali-metric"><h3>CPU / PLATFORM</h3><pre id="pc-cpu">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>MEMORY / UPTIME</h3><pre id="pc-memory">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>LOCAL STORAGE</h3><pre id="pc-storage">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>POWER</h3><pre id="pc-power">Waiting for telemetry…</pre></article>
+  </section>
+  <section class="kali-strip" aria-live="polite">
+    <span class="kali-title">KALI AGENT</span>
+    <span id="kali-state" class="kali-state">Checking…</span>
+    <span id="kali-meta" class="kali-meta">Read-only bridge</span>
+    <button class="kali-refresh" id="kali-refresh" type="button">REFRESH</button>
+  </section>
+  <section class="kali-telemetry" aria-label="Kali host telemetry">
+    <article class="kali-metric"><h3>HOST / CPU / MEMORY</h3><pre id="kali-host">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>HARDWARE / THERMALS</h3><pre id="kali-hardware">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>STORAGE</h3><pre id="kali-storage">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>SERVICES</h3><pre id="kali-services">Waiting for telemetry…</pre></article>
+  </section>
   <main id="feed"></main>
   <footer>
     <input id="inp" placeholder="Send a command to JARVIS…" autocomplete="off">
@@ -171,6 +227,143 @@
       sessionStorage.removeItem('jarvis_token');
       location.replace('/login');
     }
+    const _pcHealthHistory = [];
+    function _recordPcHealth(data) {
+      const now = new Date();
+      const sample = {
+        time: now.toLocaleTimeString(),
+        cpu: Number(data.cpu_percent),
+        memory: Number(data.memory?.used_percent),
+        disks: Array.isArray(data.disks) ? data.disks.map(d => ({
+          mount: String(d.mount || ''),
+          used: Number(d.used_percent)
+        })) : []
+      };
+      if (!Number.isFinite(sample.cpu) || !Number.isFinite(sample.memory)) return;
+      _pcHealthHistory.push(sample);
+      if (_pcHealthHistory.length > 30) _pcHealthHistory.shift();
+
+      const alerts = [];
+      if (sample.cpu >= 90) alerts.push('HIGH CPU: ' + sample.cpu + '%');
+      if (sample.memory >= 90) alerts.push('HIGH MEMORY: ' + sample.memory + '%');
+      for (const disk of sample.disks) {
+        if (Number.isFinite(disk.used) && disk.used >= 90) {
+          alerts.push('LOW DISK SPACE: ' + (disk.mount || 'Drive') + ' is ' + disk.used + '% full');
+        }
+      }
+      const alertEl = document.getElementById('pc-alerts');
+      if (alertEl) {
+        alertEl.textContent = alerts.length ? alerts.join('\\n') : 'No performance alerts.';
+        alertEl.className = alerts.length ? 'health-alert' : '';
+      }
+      const historyEl = document.getElementById('pc-history');
+      if (historyEl) {
+        historyEl.textContent = _pcHealthHistory.slice(-10).reverse().map(item =>
+          item.time + '  CPU ' + item.cpu + '%  RAM ' + item.memory + '%'
+        ).join('\\n') + '\\n\\n' + _pcHealthHistory.length + ' / 30 samples in this page session';
+      }
+    }
+
+    async function _refreshPcHealth() {
+      const state = document.getElementById('pc-state');
+      const fields = {
+        cpu: document.getElementById('pc-cpu'),
+        memory: document.getElementById('pc-memory'),
+        storage: document.getElementById('pc-storage'),
+        power: document.getElementById('pc-power')
+      };
+      try {
+        const response = await _authFetch('/api/system/health', { cache: 'no-store' });
+        if (!response.ok) throw new Error('system health unavailable');
+        const data = await response.json();
+        if (!data.available) throw new Error('system health unavailable');
+        _recordPcHealth(data);
+        if (state) { state.textContent = 'ONLINE'; state.className = 'kali-state connected'; }
+        const uptime = Math.floor(Number(data.uptime_seconds || 0) / 3600);
+        if (fields.cpu) fields.cpu.textContent =
+          (data.hostname || 'Local host') + '\\n' + (data.platform || 'Platform unavailable') +
+          '\\nCPU load: ' + data.cpu_percent + '%\\nLogical CPUs: ' + (data.logical_cpu_count ?? '—');
+        if (fields.memory) fields.memory.textContent =
+          'RAM used: ' + data.memory.used_percent + '%\\nAvailable: ' + data.memory.available_gb +
+          ' / ' + data.memory.total_gb + ' GB\\nUptime: ' + uptime + ' hours';
+        if (fields.storage) fields.storage.textContent = Array.isArray(data.disks) && data.disks.length
+          ? data.disks.map(d => d.mount + '  ' + d.used_percent + '% used\\nFree: ' +
+              d.free_gb + ' / ' + d.total_gb + ' GB').join('\\n\\n')
+          : 'No local disk data available.';
+        if (fields.power) fields.power.textContent = data.battery
+          ? 'Battery: ' + data.battery.percent + '%\\n' +
+              (data.battery.plugged_in ? 'AC power connected' : 'Running on battery')
+          : 'Battery not available (desktop or sensor unavailable).';
+      } catch (_) {
+        if (state) { state.textContent = 'UNAVAILABLE'; state.className = 'kali-state unavailable'; }
+        for (const field of Object.values(fields)) {
+          if (field) field.textContent = 'Local PC telemetry unavailable.';
+        }
+      }
+    }
+    document.getElementById('pc-refresh')?.addEventListener('click', _refreshPcHealth);
+    _refreshPcHealth();
+    setInterval(_refreshPcHealth, 15000);
+
+    async function _refreshKaliStatus() {
+      if (!_authToken) return;
+      const stateEl = document.getElementById('kali-state');
+      const metaEl = document.getElementById('kali-meta');
+      try {
+        const response = await _authFetch('/api/kali/connection');
+        if (!response.ok) throw new Error('status unavailable');
+        const data = await response.json();
+        const status = data.status || 'unknown';
+        stateEl.textContent = data.configured
+          ? status.toUpperCase()
+          : 'NOT CONFIGURED';
+        stateEl.className = 'kali-state ' + (status === 'connected' ? 'connected' :
+          (status === 'disconnected' || status === 'unavailable' ? 'disconnected' : ''));
+        const age = Number.isFinite(data.seconds_since_success)
+          ? 'Last response ' + data.seconds_since_success + 's ago'
+          : 'No successful response yet';
+        metaEl.textContent = (data.configured ? age : 'Configure the secure bridge') +
+          ' · READ ONLY';
+      } catch (_) {
+        stateEl.textContent = 'STATUS UNAVAILABLE';
+        stateEl.className = 'kali-state unavailable';
+        metaEl.textContent = 'Dashboard could not read bridge status';
+      }
+    }
+    async function _refreshKaliTelemetry() {
+      if (!_authToken) return;
+      const fields = {
+        host: document.getElementById('kali-host'),
+        hardware: document.getElementById('kali-hardware'),
+        storage: document.getElementById('kali-storage'),
+        services: document.getElementById('kali-services')
+      };
+      try {
+        const response = await _authFetch('/api/kali/telemetry', { cache: 'no-store' });
+        if (!response.ok) throw new Error('telemetry unavailable');
+        const data = await response.json();
+        for (const key of Object.keys(fields)) {
+          if (fields[key]) fields[key].textContent = data[key] || 'No data available.';
+        }
+        if (data.connection && data.connection.status === 'connected') {
+          const stateEl = document.getElementById('kali-state');
+          if (stateEl) { stateEl.textContent = 'CONNECTED'; stateEl.className = 'kali-state connected'; }
+        }
+      } catch (_) {
+        for (const field of Object.values(fields)) {
+          if (field) field.textContent = 'Telemetry unavailable. Check the Kali Agent connection.';
+        }
+      }
+    }
+    document.getElementById('kali-refresh')?.addEventListener('click', () => {
+      _refreshKaliStatus();
+      _refreshKaliTelemetry();
+    });
+    _refreshKaliStatus();
+    _refreshKaliTelemetry();
+    setInterval(_refreshKaliStatus, 10000);
+    setInterval(_refreshKaliTelemetry, 30000);
+
     function _authFetch(url, opts = {}) {
       opts.headers = Object.assign({}, opts.headers, _authHeader());
       return fetch(url, opts).then(r => {

@@ -12,6 +12,7 @@ import asyncio
 import base64
 import hashlib
 import os
+import platform
 import re
 import secrets
 import socket
@@ -543,6 +544,127 @@ class DashboardServer:
         @app.get("/login", response_class=HTMLResponse)
         async def login_page():
             return HTMLResponse(self._login_html)
+
+        @app.get("/api/system/health")
+        async def system_health(req: Request):
+            """Authenticated, read-only snapshot of the local JARVIS host."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+
+            def _collect_system_health():
+                try:
+                    import psutil
+                    memory = psutil.virtual_memory()
+                    cpu_percent = psutil.cpu_percent(interval=0.15)
+                    disks = []
+                    for part in psutil.disk_partitions(all=False):
+                        if "cdrom" in (part.opts or "") or not part.fstype:
+                            continue
+                        try:
+                            usage = psutil.disk_usage(part.mountpoint)
+                        except (PermissionError, OSError):
+                            continue
+                        disks.append({
+                            "mount": part.mountpoint,
+                            "used_percent": round(usage.percent, 1),
+                            "free_gb": round(usage.free / 1e9, 1),
+                            "total_gb": round(usage.total / 1e9, 1),
+                        })
+                    battery = None
+                    try:
+                        item = psutil.sensors_battery()
+                        if item is not None:
+                            battery = {
+                                "percent": round(item.percent),
+                                "plugged_in": bool(item.power_plugged),
+                            }
+                    except (AttributeError, OSError):
+                        battery = None
+                    return {
+                        "available": True,
+                        "platform": platform.platform(),
+                        "hostname": platform.node() or "Local host",
+                        "cpu_percent": round(cpu_percent, 1),
+                        "logical_cpu_count": psutil.cpu_count(logical=True),
+                        "memory": {
+                            "total_gb": round(memory.total / 1e9, 1),
+                            "available_gb": round(memory.available / 1e9, 1),
+                            "used_percent": round(memory.percent, 1),
+                        },
+                        "uptime_seconds": max(0, int(time.time() - psutil.boot_time())),
+                        "disks": disks[:8],
+                        "battery": battery,
+                        "read_only": True,
+                    }
+                except Exception:
+                    return {"available": False, "error": "Local system telemetry unavailable",
+                            "read_only": True}
+
+            data = await asyncio.to_thread(_collect_system_health)
+            return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/kali/connection")
+        async def kali_connection_status(req: Request):
+            """Authenticated, secret-free snapshot of the optional Kali bridge."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                from jarvis.actions.kali_tools import kali_agent_connection_state
+                state = kali_agent_connection_state()
+                configured = bool(
+                    os.environ.get("JARVIS_KALI_AGENT_URL")
+                    and os.environ.get("JARVIS_KALI_AGENT_TOKEN")
+                )
+                return JSONResponse({
+                    "configured": configured,
+                    "status": state.get("status", "unknown"),
+                    "consecutive_failures": int(state.get("consecutive_failures", 0)),
+                    "seconds_since_success": state.get("seconds_since_success"),
+                    "latency_ms": None,
+                    "read_only": True,
+                }, headers={"Cache-Control": "no-store"})
+            except Exception:
+                return JSONResponse({
+                    "configured": False, "status": "unavailable",
+                    "consecutive_failures": 0, "seconds_since_success": None,
+                    "latency_ms": None, "read_only": True,
+                }, headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/kali/telemetry")
+        async def kali_telemetry(req: Request):
+            """Authenticated read-only host, hardware, storage and service snapshot."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                from jarvis.actions.kali_tools import (
+                    kali_agent_connection_state, kali_host_health,
+                    kali_hardware_health, kali_storage_health, kali_service_health,
+                )
+                state = kali_agent_connection_state()
+                configured = bool(
+                    os.environ.get("JARVIS_KALI_AGENT_URL")
+                    and os.environ.get("JARVIS_KALI_AGENT_TOKEN")
+                )
+                if platform.system() != "Linux" and not configured:
+                    unavailable = "Kali Agent is not configured."
+                    return JSONResponse({
+                        "configured": False, "connection": state,
+                        "host": unavailable, "hardware": unavailable,
+                        "storage": unavailable, "services": unavailable,
+                        "read_only": True,
+                    }, headers={"Cache-Control": "no-store"})
+                return JSONResponse({
+                    "configured": True if platform.system() == "Linux" else configured,
+                    "connection": state,
+                    "host": kali_host_health(),
+                    "hardware": kali_hardware_health(),
+                    "storage": kali_storage_health(),
+                    "services": kali_service_health(),
+                    "read_only": True,
+                }, headers={"Cache-Control": "no-store"})
+            except Exception:
+                return JSONResponse({"error": "Telemetry temporarily unavailable"}, status_code=503,
+                                    headers={"Cache-Control": "no-store"})
 
         @app.get("/api/auth/status")
         async def auth_status(req: Request):
