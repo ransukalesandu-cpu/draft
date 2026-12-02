@@ -41,7 +41,7 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
                 b"Content-Type: application/json; charset=utf-8\\r\\n"
                 b"Cache-Control: no-store\\r\\n"
                 b"Retry-After: 1\\r\\n"
-                b"Content-Length: 39\\r\\n"
+                b"Content-Length: 41\\r\\n"
                 b"Connection: close\\r\\n\\r\\n"
                 b'{"error":"Agent is busy. Retry shortly."}'
             )
