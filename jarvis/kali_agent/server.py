@@ -55,7 +55,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "Unknown read-only endpoint."})
             return
         try:
-            self._send(200, {"result": handler({})})
+            self._send(200, {"result": str(handler({}))[:10_000]})
         except Exception:
             self._send(500, {"error": "Diagnostic request failed."})
 
