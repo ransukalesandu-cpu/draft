@@ -203,6 +203,45 @@ def test_remote_agent_requires_loopback_url_and_long_token(monkeypatch):
     assert "32+ character" in kali_tools._remote_agent_request("/v1/status")
 
 
+def test_remote_agent_rejects_non_allowlisted_endpoint(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    with mock.patch.object(kali_tools, "urlopen") as open_url:
+        assert "not allowlisted" in kali_tools._remote_agent_request("/v1/execute")
+    open_url.assert_not_called()
+
+
+def test_remote_agent_rejects_url_with_path_or_localhost_alias(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765/prefix")
+    assert "loopback HTTP origin" in kali_tools._remote_agent_request("/v1/status")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://localhost:8765")
+    assert "loopback HTTP origin" in kali_tools._remote_agent_request("/v1/status")
+
+
+def test_remote_agent_rejects_malformed_port_without_exception(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:notaport")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    assert "valid local port" in kali_tools._remote_agent_request("/v1/status")
+
+
+def test_remote_agent_rejects_non_json_content_type(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    response = mock.MagicMock()
+    response.__enter__.return_value.headers.get.return_value = "text/plain"
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    with mock.patch.object(kali_tools, "urlopen", return_value=response):
+        assert "unexpected content type" in kali_tools._remote_agent_request("/v1/status")
+
+
 def test_remote_agent_uses_bearer_auth_and_returns_only_result(monkeypatch):
     from jarvis.actions import kali_tools
 
