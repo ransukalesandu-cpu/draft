@@ -22,6 +22,14 @@ _MAX_OUTPUT = 12_000
 _TIMEOUT_SECONDS = 5
 _AGENT_TIMEOUT_SECONDS = 4
 _MAX_AGENT_RESPONSE_BYTES = 32_000
+_AGENT_ENDPOINTS = frozenset({
+    "/v1/status",
+    "/v1/host-health",
+    "/v1/hardware-health",
+    "/v1/service-health",
+    "/v1/storage-health",
+    "/v1/network-snapshot",
+})
 _AGENT_URL_ENV = "JARVIS_KALI_AGENT_URL"
 _AGENT_TOKEN_ENV = "JARVIS_KALI_AGENT_TOKEN"
 _TOOL_BINARIES = (
@@ -63,14 +71,21 @@ def _run_readonly(argv: tuple[str, ...]) -> str:
 
 
 def _remote_agent_request(endpoint: str) -> str:
-    """Call only a loopback HTTP agent; remote access must be SSH-tunnelled."""
+    """Call only an allowlisted loopback endpoint; remote access must be SSH-tunnelled."""
+    if endpoint not in _AGENT_ENDPOINTS:
+        return "Kali agent endpoint is not allowlisted."
     base_url = os.environ.get(_AGENT_URL_ENV, "http://127.0.0.1:8765").strip().rstrip("/")
     token = os.environ.get(_AGENT_TOKEN_ENV, "")
-    parsed = urlsplit(base_url)
-    if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
-            or parsed.username or parsed.password or parsed.query or parsed.fragment):
-        return "Kali agent URL must be a loopback HTTP address. Use an SSH local port forward."
-    if not parsed.port or not 1 <= parsed.port <= 65535:
+    try:
+        parsed = urlsplit(base_url)
+        port = parsed.port
+    except ValueError:
+        return "Kali agent URL must include a valid local port."
+    if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "::1"}
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or parsed.path not in {"", "/"}):
+        return "Kali agent URL must be a loopback HTTP origin. Use an SSH local port forward."
+    if not port or not 1 <= port <= 65535:
         return "Kali agent URL must include a valid local port."
     if len(token) < 32:
         return f"Set {_AGENT_TOKEN_ENV} to the same random 32+ character secret configured on Kali."
@@ -78,6 +93,9 @@ def _remote_agent_request(endpoint: str) -> str:
     request = Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
     try:
         with urlopen(request, timeout=_AGENT_TIMEOUT_SECONDS) as response:
+            content_type = response.headers.get("Content-Type", "")
+            if not content_type.lower().startswith("application/json"):
+                return "Kali agent returned an unexpected content type."
             raw = response.read(_MAX_AGENT_RESPONSE_BYTES + 1)
             if len(raw) > _MAX_AGENT_RESPONSE_BYTES:
                 return "Kali agent response exceeded the configured size limit."
@@ -89,7 +107,6 @@ def _remote_agent_request(endpoint: str) -> str:
     if not isinstance(payload, dict) or not isinstance(payload.get("result"), str):
         return "Kali agent returned an invalid response."
     return payload["result"][:_MAX_OUTPUT]
-
 
 def kali_environment_status(parameters: dict | None = None, **_ctx) -> str:
     """Report local Linux status or query a paired Kali agent over an SSH tunnel."""
