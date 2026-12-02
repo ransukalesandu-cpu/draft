@@ -571,6 +571,42 @@ class DashboardServer:
                     "latency_ms": None, "read_only": True,
                 }, headers={"Cache-Control": "no-store"})
 
+        @app.get("/api/kali/telemetry")
+        async def kali_telemetry(req: Request):
+            """Authenticated read-only host, hardware, storage and service snapshot."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                from jarvis.actions.kali_tools import (
+                    kali_agent_connection_state, kali_host_health,
+                    kali_hardware_health, kali_storage_health, kali_service_health,
+                )
+                state = kali_agent_connection_state()
+                configured = bool(
+                    os.environ.get("JARVIS_KALI_AGENT_URL")
+                    and os.environ.get("JARVIS_KALI_AGENT_TOKEN")
+                )
+                if os.name != "posix" and not configured:
+                    unavailable = "Kali Agent is not configured."
+                    return JSONResponse({
+                        "configured": False, "connection": state,
+                        "host": unavailable, "hardware": unavailable,
+                        "storage": unavailable, "services": unavailable,
+                        "read_only": True,
+                    }, headers={"Cache-Control": "no-store"})
+                return JSONResponse({
+                    "configured": True if os.name == "posix" else configured,
+                    "connection": state,
+                    "host": kali_host_health(),
+                    "hardware": kali_hardware_health(),
+                    "storage": kali_storage_health(),
+                    "services": kali_service_health(),
+                    "read_only": True,
+                }, headers={"Cache-Control": "no-store"})
+            except Exception:
+                return JSONResponse({"error": "Telemetry temporarily unavailable"}, status_code=503,
+                                    headers={"Cache-Control": "no-store"})
+
         @app.get("/api/auth/status")
         async def auth_status(req: Request):
             if not _auth(req):
