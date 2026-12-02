@@ -269,6 +269,49 @@ def test_windows_voice_tools_route_to_the_kali_agent(monkeypatch):
         request.assert_called_once_with("/v1/status")
 
 
+def test_bounded_agent_server_rejects_requests_when_at_capacity():
+    from jarvis.kali_agent.server import (
+        MAX_CONCURRENT_REQUESTS,
+        _BoundedThreadingHTTPServer,
+    )
+    from threading import BoundedSemaphore
+
+    server = object.__new__(_BoundedThreadingHTTPServer)
+    server._request_slots = BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+    for _ in range(MAX_CONCURRENT_REQUESTS):
+        assert server._request_slots.acquire(blocking=False)
+
+    request = mock.Mock()
+    server.shutdown_request = mock.Mock()
+    server.process_request(request, ("127.0.0.1", 12345))
+
+    response = request.sendall.call_args.args[0]
+    assert b"503 Service Unavailable" in response
+    assert b"Retry-After: 1" in response
+    assert b'{"error":"Agent is busy. Retry shortly."}' in response
+    assert server.shutdown_request.called
+    assert server._request_slots.acquire(blocking=False) is False
+
+
+def test_bounded_agent_server_releases_slot_after_request_thread():
+    from http.server import ThreadingHTTPServer
+    from jarvis.kali_agent.server import (
+        MAX_CONCURRENT_REQUESTS,
+        _BoundedThreadingHTTPServer,
+    )
+    from threading import BoundedSemaphore
+
+    server = object.__new__(_BoundedThreadingHTTPServer)
+    server._request_slots = BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+    assert server._request_slots.acquire(blocking=False)
+
+    with mock.patch.object(ThreadingHTTPServer, "process_request_thread") as worker:
+        server.process_request_thread(mock.Mock(), ("127.0.0.1", 12345))
+
+    worker.assert_called_once()
+    assert server._request_slots.acquire(blocking=False)
+
+
 def test_agent_server_is_loopback_only_and_has_fixed_routes():
     from jarvis.kali_agent import server
 
