@@ -77,7 +77,7 @@ class _Handler(BaseHTTPRequestHandler):
         if len(self.path) > MAX_REQUEST_TARGET_LENGTH:
             self._send(414, {"error": "Request target is too long."})
             return
-        if any(char in self.path for char in ("?", "#", "%", "\\\\")):
+        if any(char in self.path for char in ("?", "#", "%")) or chr(92) in self.path:
             self._send(400, {"error": "Invalid request target."})
             return
 
