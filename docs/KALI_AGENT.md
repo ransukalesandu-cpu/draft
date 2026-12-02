@@ -46,6 +46,7 @@ was changed.
 - "Check Kali environment status."
 - "Show Kali host health."
 - "Check Kali service health."
+- "Show Kali storage health."
 - "Show the Kali network snapshot."
 
 Both actions pass through JARVIS's central security gate and action audit log.
@@ -57,6 +58,7 @@ host and network metadata.
 - `GET /v1/status` — OS/kernel/architecture and installed-tool presence.
 - `GET /v1/host-health` — CPU, memory, root disk usage, and uptime.
 - `GET /v1/service-health` — status of a fixed allowlist of core services; read-only only.
+- `GET /v1/storage-health` — usage of up to 12 persistent mounted filesystems.
 - `GET /v1/network-snapshot` — local interface addresses, routes, and listening TCP sockets.
 
 The server accepts only these fixed routes, requires a bearer token of at least
