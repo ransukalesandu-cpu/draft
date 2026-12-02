@@ -143,6 +143,15 @@
     .kali-meta { color:var(--muted); }
     .kali-refresh { margin-left:auto; border:1px solid var(--border); background:var(--surface);
       color:var(--text); border-radius:7px; padding:5px 9px; font-size:10px; cursor:pointer; }
+    .kali-telemetry { flex-shrink:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:8px; padding:10px 14px; border-bottom:1px solid var(--border);
+      background:rgba(9,16,22,.94); max-height:220px; overflow:auto; }
+    .kali-metric { min-width:0; padding:9px 11px; border:1px solid var(--border);
+      border-radius:9px; background:var(--surface); }
+    .kali-metric h3 { color:var(--accent); font:700 10px monospace; letter-spacing:1px; margin-bottom:6px; }
+    .kali-metric pre { color:var(--text); font:10px/1.5 ui-monospace,monospace;
+      white-space:pre-wrap; overflow-wrap:anywhere; max-height:92px; overflow:auto; }
+    @media(max-width:600px) { .kali-telemetry { grid-template-columns:1fr; max-height:260px; } }
   </style>
 </head>
 <body>
@@ -159,6 +168,12 @@
     <span id="kali-state" class="kali-state">Checking…</span>
     <span id="kali-meta" class="kali-meta">Read-only bridge</span>
     <button class="kali-refresh" id="kali-refresh" type="button">REFRESH</button>
+  </section>
+  <section class="kali-telemetry" aria-label="Kali host telemetry">
+    <article class="kali-metric"><h3>HOST / CPU / MEMORY</h3><pre id="kali-host">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>HARDWARE / THERMALS</h3><pre id="kali-hardware">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>STORAGE</h3><pre id="kali-storage">Waiting for telemetry…</pre></article>
+    <article class="kali-metric"><h3>SERVICES</h3><pre id="kali-services">Waiting for telemetry…</pre></article>
   </section>
   <main id="feed"></main>
   <footer>
@@ -212,9 +227,39 @@
         metaEl.textContent = 'Dashboard could not read bridge status';
       }
     }
-    document.getElementById('kali-refresh')?.addEventListener('click', _refreshKaliStatus);
+    async function _refreshKaliTelemetry() {
+      if (!_authToken) return;
+      const fields = {
+        host: document.getElementById('kali-host'),
+        hardware: document.getElementById('kali-hardware'),
+        storage: document.getElementById('kali-storage'),
+        services: document.getElementById('kali-services')
+      };
+      try {
+        const response = await _authFetch('/api/kali/telemetry', { cache: 'no-store' });
+        if (!response.ok) throw new Error('telemetry unavailable');
+        const data = await response.json();
+        for (const key of Object.keys(fields)) {
+          if (fields[key]) fields[key].textContent = data[key] || 'No data available.';
+        }
+        if (data.connection && data.connection.status === 'connected') {
+          const stateEl = document.getElementById('kali-state');
+          if (stateEl) { stateEl.textContent = 'CONNECTED'; stateEl.className = 'kali-state connected'; }
+        }
+      } catch (_) {
+        for (const field of Object.values(fields)) {
+          if (field) field.textContent = 'Telemetry unavailable. Check the Kali Agent connection.';
+        }
+      }
+    }
+    document.getElementById('kali-refresh')?.addEventListener('click', () => {
+      _refreshKaliStatus();
+      _refreshKaliTelemetry();
+    });
     _refreshKaliStatus();
+    _refreshKaliTelemetry();
     setInterval(_refreshKaliStatus, 10000);
+    setInterval(_refreshKaliTelemetry, 30000);
 
     function _authFetch(url, opts = {}) {
       opts.headers = Object.assign({}, opts.headers, _authHeader());
