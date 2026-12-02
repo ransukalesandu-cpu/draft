@@ -269,6 +269,32 @@ def test_windows_voice_tools_route_to_the_kali_agent(monkeypatch):
         request.assert_called_once_with("/v1/status")
 
 
+def test_kali_agent_applies_socket_timeout_to_accepted_connections():
+    from http.server import ThreadingHTTPServer
+    from jarvis.kali_agent.server import (
+        REQUEST_SOCKET_TIMEOUT_SECONDS,
+        _BoundedThreadingHTTPServer,
+    )
+
+    server = object.__new__(_BoundedThreadingHTTPServer)
+    client = mock.Mock()
+    address = ("127.0.0.1", 54321)
+    with mock.patch.object(ThreadingHTTPServer, "get_request", return_value=(client, address)):
+        assert server.get_request() == (client, address)
+    client.settimeout.assert_called_once_with(REQUEST_SOCKET_TIMEOUT_SECONDS)
+
+
+def test_kali_agent_sigterm_handler_requests_clean_shutdown():
+    from jarvis.kali_agent.server import _handle_termination_signal
+
+    try:
+        _handle_termination_signal(15, None)
+    except KeyboardInterrupt:
+        pass
+    else:
+        raise AssertionError("SIGTERM handler must stop serve_forever cleanly")
+
+
 def test_bounded_agent_server_rejects_requests_when_at_capacity():
     from jarvis.kali_agent.server import (
         MAX_CONCURRENT_REQUESTS,
