@@ -8,6 +8,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jarvis.actions.kali_tools import (
@@ -23,6 +24,45 @@ HOST = "127.0.0.1"
 PORT = int(os.environ.get("JARVIS_KALI_AGENT_PORT", "8765"))
 TOKEN_ENV = "JARVIS_KALI_AGENT_TOKEN"
 MAX_REQUEST_TARGET_LENGTH = 128
+MAX_CONCURRENT_REQUESTS = 4
+
+
+class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Limit concurrent diagnostic requests and reject excess work quickly."""
+
+    def __init__(self, server_address, RequestHandlerClass):
+        self._request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request, client_address):
+        if not self._request_slots.acquire(blocking=False):
+            response = (
+                b"HTTP/1.1 503 Service Unavailable\\r\\n"
+                b"Content-Type: application/json; charset=utf-8\\r\\n"
+                b"Cache-Control: no-store\\r\\n"
+                b"Retry-After: 1\\r\\n"
+                b"Content-Length: 39\\r\\n"
+                b"Connection: close\\r\\n\\r\\n"
+                b'{"error":"Agent is busy. Retry shortly."}'
+            )
+            try:
+                request.sendall(response)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -103,7 +143,7 @@ def main() -> None:
     token = os.environ.get(TOKEN_ENV, "")
     if len(token) < 32:
         raise SystemExit(f"Set {TOKEN_ENV} to a random secret of at least 32 characters.")
-    server = ThreadingHTTPServer((HOST, PORT), _Handler)
+    server = _BoundedThreadingHTTPServer((HOST, PORT), _Handler)
     server.daemon_threads = True
     print(f"JARVIS Kali read-only agent listening on {HOST}:{PORT}")
     print("Use an SSH local port forward; do not bind this service to a public interface.")
