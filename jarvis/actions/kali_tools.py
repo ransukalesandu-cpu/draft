@@ -1,17 +1,25 @@
-"""Read-only Kali/Linux diagnostics exposed to the existing Gemini Live tool registry.
+"""Read-only Kali/Linux diagnostics exposed to the Gemini Live tool registry.
 
-No arbitrary command execution, shell parsing, scanning, exploitation, or writes.
-Every subprocess invocation below is a fixed argv tuple with a short timeout.
+On Windows, an optional loopback-only authenticated agent can be reached through
+an SSH local port forward. The Kali agent exposes fixed diagnostic endpoints only.
 """
 from __future__ import annotations
 
+import json
+import os
 import platform
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 _MAX_OUTPUT = 12_000
 _TIMEOUT_SECONDS = 5
+_AGENT_TIMEOUT_SECONDS = 4
+_AGENT_URL_ENV = "JARVIS_KALI_AGENT_URL"
+_AGENT_TOKEN_ENV = "JARVIS_KALI_AGENT_TOKEN"
 _TOOL_BINARIES = (
     "nmap", "wireshark", "tshark", "tcpdump", "burpsuite", "sqlmap",
     "nikto", "gobuster", "ffuf", "whatweb", "lynis", "rkhunter",
@@ -50,10 +58,41 @@ def _run_readonly(argv: tuple[str, ...]) -> str:
     return output[:_MAX_OUTPUT] or f"{argv[0]}: no output (exit {result.returncode})"
 
 
+def _remote_agent_request(endpoint: str) -> str:
+    """Call only a loopback HTTP agent; remote access must be SSH-tunnelled."""
+    base_url = os.environ.get(_AGENT_URL_ENV, "http://127.0.0.1:8765").strip().rstrip("/")
+    token = os.environ.get(_AGENT_TOKEN_ENV, "")
+    parsed = urlsplit(base_url)
+    if (parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or parsed.username or parsed.password or parsed.query or parsed.fragment):
+        return "Kali agent URL must be a loopback HTTP address. Use an SSH local port forward."
+    if not parsed.port or not 1 <= parsed.port <= 65535:
+        return "Kali agent URL must include a valid local port."
+    if len(token) < 32:
+        return f"Set {_AGENT_TOKEN_ENV} to the same random 32+ character secret configured on Kali."
+    url = base_url + endpoint
+    request = Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+    try:
+        with urlopen(request, timeout=_AGENT_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read(_MAX_OUTPUT + 1).decode("utf-8"))
+    except HTTPError as exc:
+        return "Kali agent rejected the request (unauthorized)." if exc.code == 401 else f"Kali agent HTTP error ({exc.code})."
+    except (URLError, TimeoutError, OSError, ValueError, UnicodeError):
+        return "Kali agent is unavailable. Check the SSH tunnel, agent service, and local port."
+    if not isinstance(payload, dict) or not isinstance(payload.get("result"), str):
+        return "Kali agent returned an invalid response."
+    return payload["result"][:_MAX_OUTPUT]
+
+
 def kali_environment_status(parameters: dict | None = None, **_ctx) -> str:
-    """Report OS identity and availability of common security-analysis utilities."""
+    """Report local Linux status or query a paired Kali agent over an SSH tunnel."""
     if platform.system() != "Linux":
-        return "Kali integration requires a Linux host or a connected Kali Linux agent."
+        if os.environ.get(_AGENT_URL_ENV) or os.environ.get(_AGENT_TOKEN_ENV):
+            return _remote_agent_request("/v1/status")
+        return (
+            "Kali agent is not connected. Configure JARVIS_KALI_AGENT_URL and "
+            "JARVIS_KALI_AGENT_TOKEN, then create an SSH local port forward to the Kali agent."
+        )
     release = _linux_release()
     tools = {name: bool(shutil.which(name)) for name in _TOOL_BINARIES}
     installed = [name for name, present in tools.items() if present]
@@ -71,9 +110,14 @@ def kali_environment_status(parameters: dict | None = None, **_ctx) -> str:
 
 
 def kali_network_snapshot(parameters: dict | None = None, **_ctx) -> str:
-    """Read local interface addresses and routing table; does not probe networks."""
+    """Read local Linux network inventory or query the paired Kali agent."""
     if platform.system() != "Linux":
-        return "Network snapshot is available only on a Linux host or connected Kali agent."
+        if os.environ.get(_AGENT_URL_ENV) or os.environ.get(_AGENT_TOKEN_ENV):
+            return _remote_agent_request("/v1/network-snapshot")
+        return (
+            "Kali agent is not connected. Configure JARVIS_KALI_AGENT_URL and "
+            "JARVIS_KALI_AGENT_TOKEN, then create an SSH local port forward to the Kali agent."
+        )
     sections = (
         ("INTERFACES", ("ip", "-brief", "address")),
         ("ROUTES", ("ip", "route", "show")),
@@ -86,9 +130,8 @@ TOOLS = [
     {
         "name": "kali_environment_status",
         "description": (
-            "Read-only Kali/Linux environment status. Reports OS/kernel, detects Kali, "
-            "and lists whether common security-analysis utilities are installed. "
-            "Does not install, launch, scan, or modify anything."
+            "Read-only Kali/Linux environment status. On Windows, uses a paired Kali agent "
+            "only through an authenticated SSH local port forward. Never executes arbitrary commands."
         ),
         "parameters": {"type": "OBJECT", "properties": {}},
         "handler": kali_environment_status,
@@ -98,13 +141,13 @@ TOOLS = [
     {
         "name": "kali_network_snapshot",
         "description": (
-            "Read-only local Linux network snapshot: interface addresses, routing table, "
-            "and listening TCP sockets. This is local inventory only; it does not scan, "
-            "probe, connect to, or modify any remote system."
+            "Read-only local Kali network inventory: interfaces, routes, and listening TCP sockets. "
+            "On Windows, uses the authenticated Kali agent through an SSH local port forward; "
+            "does not probe remote systems."
         ),
         "parameters": {"type": "OBJECT", "properties": {}},
         "handler": kali_network_snapshot,
         "risk": "read",
-        "timeout": 20,
+        "timeout": 10,
     },
 ]
