@@ -173,7 +173,7 @@ def kali_storage_health(parameters: dict | None = None, **_ctx) -> str:
     if not lines:
         lines.append("No accessible persistent mounted filesystems were found.")
     lines.append("Execution policy: read-only filesystem usage; no files or settings changed.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 _KALI_SERVICES = ("NetworkManager", "ssh", "systemd-resolved", "wpa_supplicant")
