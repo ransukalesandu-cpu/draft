@@ -237,6 +237,7 @@ _TIERS: dict[str, str] = {
     # Read-only local Kali diagnostics; still gated as sensitive host/network metadata.
     "kali_environment_status": TIER_SENSITIVE,
     "kali_host_health":         TIER_SENSITIVE,
+    "kali_hardware_health":     TIER_SENSITIVE,
     "kali_service_health":      TIER_SENSITIVE,
     "kali_storage_health":      TIER_SENSITIVE,
     "kali_network_snapshot":    TIER_SENSITIVE,
