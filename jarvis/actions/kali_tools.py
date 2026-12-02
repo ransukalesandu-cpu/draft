@@ -10,6 +10,7 @@ import os
 import platform
 import shutil
 import time
+import threading
 
 import psutil
 import subprocess
@@ -23,6 +24,36 @@ _TIMEOUT_SECONDS = 5
 _AGENT_TIMEOUT_SECONDS = 4
 _AGENT_MAX_ATTEMPTS = 2
 _AGENT_RETRY_DELAY_SECONDS = 0.15
+_AGENT_STATE_LOCK = threading.Lock()
+_AGENT_STATE = {
+    "status": "unknown",
+    "consecutive_failures": 0,
+    "last_success_monotonic": None,
+}
+
+
+def _record_agent_connection(connected: bool) -> None:
+    """Update process-local bridge health without retaining URLs, tokens, or payloads."""
+    with _AGENT_STATE_LOCK:
+        if connected:
+            _AGENT_STATE["status"] = "connected"
+            _AGENT_STATE["consecutive_failures"] = 0
+            _AGENT_STATE["last_success_monotonic"] = time.monotonic()
+        else:
+            _AGENT_STATE["status"] = "disconnected"
+            _AGENT_STATE["consecutive_failures"] += 1
+
+
+def kali_agent_connection_state() -> dict:
+    """Return a safe snapshot for the desktop status UI; never includes secrets."""
+    with _AGENT_STATE_LOCK:
+        state = dict(_AGENT_STATE)
+    last_success = state.pop("last_success_monotonic")
+    state["seconds_since_success"] = (
+        None if last_success is None
+        else max(0.0, round(time.monotonic() - last_success, 1))
+    )
+    return state
 _MAX_AGENT_RESPONSE_BYTES = 32_000
 _AGENT_ENDPOINTS = frozenset({
     "/v1/status",
@@ -106,14 +137,20 @@ def _remote_agent_request(endpoint: str) -> str:
                 payload = json.loads(raw.decode("utf-8"))
             break
         except HTTPError as exc:
-            # HTTP responses are definitive; never retry authentication or policy failures.
+            # A server response proves connectivity; retry only transient server failures.
+            _record_agent_connection(True)
+            if exc.code in {500, 502, 503, 504} and attempt + 1 < _AGENT_MAX_ATTEMPTS:
+                time.sleep(_AGENT_RETRY_DELAY_SECONDS)
+                continue
             return "Kali agent rejected the request (unauthorized)." if exc.code == 401 else f"Kali agent HTTP error ({exc.code})."
         except (URLError, TimeoutError, OSError):
             if attempt + 1 >= _AGENT_MAX_ATTEMPTS:
+                _record_agent_connection(False)
                 return "Kali agent is unavailable. Check the SSH tunnel, agent service, and local port."
             time.sleep(_AGENT_RETRY_DELAY_SECONDS)
         except (ValueError, UnicodeError):
             return "Kali agent returned an invalid response."
+    _record_agent_connection(True)
     if not isinstance(payload, dict) or not isinstance(payload.get("result"), str):
         return "Kali agent returned an invalid response."
     return payload["result"][:_MAX_OUTPUT]
