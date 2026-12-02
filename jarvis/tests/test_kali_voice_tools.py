@@ -258,6 +258,51 @@ def test_remote_agent_uses_bearer_auth_and_returns_only_result(monkeypatch):
     assert open_url.call_args.kwargs["timeout"] == kali_tools._AGENT_TIMEOUT_SECONDS
 
 
+def test_remote_agent_retries_one_transient_transport_failure(monkeypatch):
+    from urllib.error import URLError
+    from jarvis.actions import kali_tools
+
+    response = mock.MagicMock()
+    response.__enter__.return_value.headers.get.return_value = "application/json"
+    response.__enter__.return_value.read.return_value = json.dumps({"result": "Recovered"}).encode()
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    with mock.patch.object(kali_tools, "urlopen", side_effect=[URLError("temporary"), response]) as open_url, \
+         mock.patch.object(kali_tools.time, "sleep") as sleep:
+        assert kali_tools._remote_agent_request("/v1/status") == "Recovered"
+    assert open_url.call_count == 2
+    sleep.assert_called_once_with(kali_tools._AGENT_RETRY_DELAY_SECONDS)
+
+
+def test_remote_agent_stops_after_bounded_transport_retries(monkeypatch):
+    from urllib.error import URLError
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    with mock.patch.object(kali_tools, "urlopen", side_effect=URLError("private detail")) as open_url, \
+         mock.patch.object(kali_tools.time, "sleep"):
+        result = kali_tools._remote_agent_request("/v1/status")
+    assert result.startswith("Kali agent is unavailable.")
+    assert "private detail" not in result
+    assert open_url.call_count == kali_tools._AGENT_MAX_ATTEMPTS
+
+
+def test_remote_agent_does_not_retry_http_authentication_failure(monkeypatch):
+    from urllib.error import HTTPError
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    error = HTTPError("http://127.0.0.1:8765/v1/status", 401, "Unauthorized", {}, None)
+    with mock.patch.object(kali_tools, "urlopen", side_effect=error) as open_url, \
+         mock.patch.object(kali_tools.time, "sleep") as sleep:
+        result = kali_tools._remote_agent_request("/v1/status")
+    assert "rejected" in result
+    open_url.assert_called_once()
+    sleep.assert_not_called()
+
+
 def test_windows_voice_tools_route_to_the_kali_agent(monkeypatch):
     from jarvis.actions import kali_tools
 
