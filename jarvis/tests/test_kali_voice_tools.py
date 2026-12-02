@@ -303,6 +303,39 @@ def test_remote_agent_does_not_retry_http_authentication_failure(monkeypatch):
     sleep.assert_not_called()
 
 
+def test_remote_agent_retries_transient_server_error(monkeypatch):
+    from urllib.error import HTTPError
+    from jarvis.actions import kali_tools
+
+    response = mock.MagicMock()
+    response.__enter__.return_value.headers.get.return_value = "application/json"
+    response.__enter__.return_value.read.return_value = json.dumps({"result": "Recovered"}).encode()
+    temporary_error = HTTPError("http://127.0.0.1:8765/v1/status", 503, "Busy", {}, None)
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    with mock.patch.object(kali_tools, "urlopen", side_effect=[temporary_error, response]) as open_url, \\
+         mock.patch.object(kali_tools.time, "sleep"):
+        assert kali_tools._remote_agent_request("/v1/status") == "Recovered"
+    assert open_url.call_count == 2
+
+
+def test_agent_connection_state_recovers_and_exposes_no_secrets():
+    from jarvis.actions import kali_tools
+
+    kali_tools._record_agent_connection(False)
+    disconnected = kali_tools.kali_agent_connection_state()
+    assert disconnected["status"] == "disconnected"
+    assert disconnected["consecutive_failures"] >= 1
+
+    kali_tools._record_agent_connection(True)
+    connected = kali_tools.kali_agent_connection_state()
+    assert connected["status"] == "connected"
+    assert connected["consecutive_failures"] == 0
+    assert isinstance(connected["seconds_since_success"], float)
+    assert "token" not in repr(connected).lower()
+    assert "url" not in repr(connected).lower()
+
+
 def test_windows_voice_tools_route_to_the_kali_agent(monkeypatch):
     from jarvis.actions import kali_tools
 
