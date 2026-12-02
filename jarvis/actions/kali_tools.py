@@ -21,6 +21,8 @@ from urllib.request import Request, urlopen
 _MAX_OUTPUT = 12_000
 _TIMEOUT_SECONDS = 5
 _AGENT_TIMEOUT_SECONDS = 4
+_AGENT_MAX_ATTEMPTS = 2
+_AGENT_RETRY_DELAY_SECONDS = 0.15
 _MAX_AGENT_RESPONSE_BYTES = 32_000
 _AGENT_ENDPOINTS = frozenset({
     "/v1/status",
@@ -91,19 +93,27 @@ def _remote_agent_request(endpoint: str) -> str:
         return f"Set {_AGENT_TOKEN_ENV} to the same random 32+ character secret configured on Kali."
     url = base_url + endpoint
     request = Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
-    try:
-        with urlopen(request, timeout=_AGENT_TIMEOUT_SECONDS) as response:
-            content_type = response.headers.get("Content-Type", "")
-            if not content_type.lower().startswith("application/json"):
-                return "Kali agent returned an unexpected content type."
-            raw = response.read(_MAX_AGENT_RESPONSE_BYTES + 1)
-            if len(raw) > _MAX_AGENT_RESPONSE_BYTES:
-                return "Kali agent response exceeded the configured size limit."
-            payload = json.loads(raw.decode("utf-8"))
-    except HTTPError as exc:
-        return "Kali agent rejected the request (unauthorized)." if exc.code == 401 else f"Kali agent HTTP error ({exc.code})."
-    except (URLError, TimeoutError, OSError, ValueError, UnicodeError):
-        return "Kali agent is unavailable. Check the SSH tunnel, agent service, and local port."
+    payload = None
+    for attempt in range(_AGENT_MAX_ATTEMPTS):
+        try:
+            with urlopen(request, timeout=_AGENT_TIMEOUT_SECONDS) as response:
+                content_type = response.headers.get("Content-Type", "")
+                if not content_type.lower().startswith("application/json"):
+                    return "Kali agent returned an unexpected content type."
+                raw = response.read(_MAX_AGENT_RESPONSE_BYTES + 1)
+                if len(raw) > _MAX_AGENT_RESPONSE_BYTES:
+                    return "Kali agent response exceeded the configured size limit."
+                payload = json.loads(raw.decode("utf-8"))
+            break
+        except HTTPError as exc:
+            # HTTP responses are definitive; never retry authentication or policy failures.
+            return "Kali agent rejected the request (unauthorized)." if exc.code == 401 else f"Kali agent HTTP error ({exc.code})."
+        except (URLError, TimeoutError, OSError):
+            if attempt + 1 >= _AGENT_MAX_ATTEMPTS:
+                return "Kali agent is unavailable. Check the SSH tunnel, agent service, and local port."
+            time.sleep(_AGENT_RETRY_DELAY_SECONDS)
+        except (ValueError, UnicodeError):
+            return "Kali agent returned an invalid response."
     if not isinstance(payload, dict) or not isinstance(payload.get("result"), str):
         return "Kali agent returned an invalid response."
     return payload["result"][:_MAX_OUTPUT]
