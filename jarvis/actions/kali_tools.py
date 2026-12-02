@@ -138,6 +138,36 @@ def kali_host_health(parameters: dict | None = None, **_ctx) -> str:
     ]
     return "\n".join(lines)
 
+_KALI_SERVICES = ("NetworkManager", "ssh", "systemd-resolved", "wpa_supplicant")
+
+
+def kali_service_health(parameters: dict | None = None, **_ctx) -> str:
+    """Report state of a fixed set of local Kali services; never changes service state."""
+    if platform.system() != "Linux":
+        if os.environ.get(_AGENT_URL_ENV) or os.environ.get(_AGENT_TOKEN_ENV):
+            return _remote_agent_request("/v1/service-health")
+        return "Kali agent is not connected. Configure JARVIS_KALI_AGENT_URL and JARVIS_KALI_AGENT_TOKEN, then create an SSH local port forward to the Kali agent."
+
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return "systemctl is unavailable; service health cannot be read on this host."
+
+    lines = []
+    for service in _KALI_SERVICES:
+        try:
+            result = subprocess.run(
+                (systemctl, "is-active", service), capture_output=True, text=True,
+                timeout=_TIMEOUT_SECONDS, check=False, shell=False,
+            )
+            state = (result.stdout or result.stderr or "").strip().splitlines()
+            status = state[0][:40] if state else ("unknown" if result.returncode else "active")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            status = f"unavailable ({type(exc).__name__})"
+        lines.append(f"{service}: {status}")
+    lines.append("Execution policy: fixed-name, read-only service status checks; no services changed.")
+    return "\\n".join(lines)
+
+
 def kali_network_snapshot(parameters: dict | None = None, **_ctx) -> str:
     """Read local Linux network inventory or query the paired Kali agent."""
     if platform.system() != "Linux":
@@ -172,6 +202,14 @@ TOOLS = [
         "description": "Read-only CPU, memory, root disk, and uptime metrics for the local Kali host or paired Kali agent over an authenticated SSH local port forward.",
         "parameters": {"type": "OBJECT", "properties": {}},
         "handler": kali_host_health,
+        "risk": "read",
+        "timeout": 10,
+    },
+    {
+        "name": "kali_service_health",
+        "description": "Read-only status of a fixed allowlist of Kali system services. Never starts, stops, or restarts services; Windows uses the authenticated SSH-tunnelled Kali agent.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+        "handler": kali_service_health,
         "risk": "read",
         "timeout": 10,
     },
