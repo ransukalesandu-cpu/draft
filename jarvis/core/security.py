@@ -234,6 +234,9 @@ _TIERS: dict[str, str] = {
     "form_shape":       TIER_SAFE,
     "system_status":    TIER_SAFE,
     "system_monitor":   TIER_SAFE,
+    # Read-only local Kali diagnostics; still gated as sensitive host/network metadata.
+    "kali_environment_status": TIER_SENSITIVE,
+    "kali_network_snapshot":    TIER_SENSITIVE,
     "recall_memory":    TIER_SAFE,
     "personal_memory":  TIER_SENSITIVE,
     "memory_health":    TIER_SAFE,
