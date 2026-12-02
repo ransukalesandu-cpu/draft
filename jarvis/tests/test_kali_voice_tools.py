@@ -1,6 +1,8 @@
-"""Tests for the read-only Kali tools exposed through the Gemini Live action loader."""
+"""Tests for Kali voice tools and the authenticated read-only agent bridge."""
 from __future__ import annotations
 
+import json
+import os
 from unittest import mock
 
 
@@ -10,16 +12,8 @@ def test_kali_tools_are_registered_for_the_live_action_loader():
 
     records = [_validate(kali_tools, "kali_tools.py", tool) for tool in kali_tools.TOOLS]
     assert {record.name for record in records if record.valid} == {
-        "kali_environment_status",
-        "kali_network_snapshot",
+        "kali_environment_status", "kali_network_snapshot",
     }
-
-
-def test_environment_status_is_linux_only():
-    from jarvis.actions import kali_tools
-
-    with mock.patch.object(kali_tools.platform, "system", return_value="Windows"):
-        assert "requires a Linux host" in kali_tools.kali_environment_status({})
 
 
 def test_environment_status_reports_kali_and_tool_presence():
@@ -42,7 +36,6 @@ def test_network_snapshot_uses_only_fixed_read_only_commands():
     from jarvis.actions import kali_tools
 
     calls = []
-
     def run(argv):
         calls.append(argv)
         return "fixture output"
@@ -50,15 +43,12 @@ def test_network_snapshot_uses_only_fixed_read_only_commands():
     with mock.patch.object(kali_tools.platform, "system", return_value="Linux"), \
          mock.patch.object(kali_tools, "_run_readonly", side_effect=run):
         result = kali_tools.kali_network_snapshot({})
-    assert len(calls) == 3
     assert calls == [
         ("ip", "-brief", "address"),
         ("ip", "route", "show"),
         ("ss", "-lnt"),
     ]
-    assert "INTERFACES" in result
-    assert "ROUTES" in result
-    assert "LISTENING TCP SOCKETS" in result
+    assert "INTERFACES" in result and "ROUTES" in result and "LISTENING TCP SOCKETS" in result
 
 
 def test_subprocess_helper_never_uses_a_shell_and_has_a_timeout():
@@ -71,6 +61,52 @@ def test_subprocess_helper_never_uses_a_shell_and_has_a_timeout():
     assert run.call_args.args[0] == ("/usr/sbin/ip", "route", "show")
     assert run.call_args.kwargs["shell"] is False
     assert run.call_args.kwargs["timeout"] == kali_tools._TIMEOUT_SECONDS
+
+
+def test_remote_agent_requires_loopback_url_and_long_token(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://example.com:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "x" * 40)
+    assert "loopback" in kali_tools._remote_agent_request("/v1/status")
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "short")
+    assert "32+ character" in kali_tools._remote_agent_request("/v1/status")
+
+
+def test_remote_agent_uses_bearer_auth_and_returns_only_result(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    response = mock.MagicMock()
+    response.__enter__.return_value.read.return_value = json.dumps({"result": "Kali GNU/Linux"}).encode()
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    with mock.patch.object(kali_tools, "urlopen", return_value=response) as open_url:
+        assert kali_tools._remote_agent_request("/v1/status") == "Kali GNU/Linux"
+    request = open_url.call_args.args[0]
+    assert request.full_url == "http://127.0.0.1:8765/v1/status"
+    assert request.get_header("Authorization") == "Bearer " + "t" * 40
+    assert open_url.call_args.kwargs["timeout"] == kali_tools._AGENT_TIMEOUT_SECONDS
+
+
+def test_windows_voice_tools_route_to_the_kali_agent(monkeypatch):
+    from jarvis.actions import kali_tools
+
+    monkeypatch.setenv("JARVIS_KALI_AGENT_URL", "http://127.0.0.1:8765")
+    monkeypatch.setenv("JARVIS_KALI_AGENT_TOKEN", "t" * 40)
+    with mock.patch.object(kali_tools.platform, "system", return_value="Windows"), \
+         mock.patch.object(kali_tools, "_remote_agent_request", return_value="Kali status") as request:
+        assert kali_tools.kali_environment_status({}) == "Kali status"
+        request.assert_called_once_with("/v1/status")
+
+
+def test_agent_server_is_loopback_only_and_has_fixed_routes():
+    from jarvis.kali_agent import server
+
+    assert server.HOST == "127.0.0.1"
+    assert server.PORT > 0
+    assert set(server._Handler.__dict__) >= {"do_GET", "_send"}
 
 
 def test_kali_tools_are_explicitly_sensitive_in_the_security_policy():
