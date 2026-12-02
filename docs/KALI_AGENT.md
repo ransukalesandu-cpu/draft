@@ -44,6 +44,7 @@ was changed.
 ## Voice commands
 
 - "Check Kali environment status."
+- "Show Kali host health."
 - "Show the Kali network snapshot."
 
 Both actions pass through JARVIS's central security gate and action audit log.
@@ -53,6 +54,7 @@ host and network metadata.
 ## Exposed endpoints
 
 - `GET /v1/status` — OS/kernel/architecture and installed-tool presence.
+- `GET /v1/host-health` — CPU, memory, root disk usage, and uptime.
 - `GET /v1/network-snapshot` — local interface addresses, routes, and listening TCP sockets.
 
 The server accepts only these fixed routes, requires a bearer token of at least
